@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#171918" />
+  <title>Horizon Fit · Assistant OS</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">hf</div><div><strong>Horizon Fit</strong><span>Assistant OS</span></div></div>
+      <div class="tenant-switch"><span class="status-dot"></span><span>Workspace activo</span><span class="chevron">⌄</span></div>
+      <nav id="main-nav" aria-label="Navegación principal">
+        <button class="nav-item active" data-view="overview"><span class="nav-icon">◒</span>Overview</button>
+        <button class="nav-item" data-view="inbox"><span class="nav-icon">◌</span>Conversaciones <b id="pending-count">3</b></button>
+        <button class="nav-item" data-view="knowledge"><span class="nav-icon">▤</span>Base de conocimiento</button>
+        <button class="nav-item" data-view="leads"><span class="nav-icon">↗</span>Leads</button>
+        <button class="nav-item" data-view="playground"><span class="nav-icon">▷</span>Playground</button>
+        <button class="nav-item" data-view="whatsapp"><span class="nav-icon">◉</span>Canal WhatsApp</button>
+        <button class="nav-item" data-view="channels"><span class="nav-icon">⌘</span>Canales</button>
+      </nav>
+      <div class="sidebar-bottom"><button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span>Configuración</button><div class="user-row"><div class="avatar avatar-dark">PS</div><div><strong>Perkor Studio</strong><span>Administrador</span></div><span class="more">•••</span></div></div>
+    </aside>
+    <main class="main" id="main-content"></main>
+  </div>
+  <div id="toast" role="status"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

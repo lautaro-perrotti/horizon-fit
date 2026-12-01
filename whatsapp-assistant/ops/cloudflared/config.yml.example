@@ -1,0 +1,9 @@
+# Copiar como config.yml después de crear un Cloudflare Named Tunnel.
+# No apuntar el túnel al puerto 3030: el dashboard debe permanecer privado.
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: C:/Users/REPLACE_WITH_WINDOWS_USER/.cloudflared/REPLACE_WITH_TUNNEL_UUID.json
+
+ingress:
+  - hostname: webhook.example.com
+    service: http://localhost:3031
+  - service: http_status:404

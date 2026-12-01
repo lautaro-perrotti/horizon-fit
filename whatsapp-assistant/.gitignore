@@ -1,0 +1,16 @@
+data/*
+!data/.gitkeep
+.env
+.env.*
+!.env.example
+node_modules/
+logs/
+*.log
+*.log.*
+backups/
+*.bak
+*.backup
+tmp/
+ANALISIS-CONVERSACIONES-*.md
+EVALUACION-CONVERSACIONAL-*.md
+EVALUACION-GENERALIZACION-*.md
