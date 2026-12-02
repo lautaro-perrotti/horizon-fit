@@ -73,12 +73,84 @@ vacías, URL no verificada, timeout, JSON inválido, reintento y deduplicación.
 En el entorno Docker local se ejecuta así:
 
 ```text
-docker compose exec wpcli wp eval-file /workspace/tests/transter-safe-e2e.php
+docker compose exec -T wpcli wp eval-file /workspace/tests/transter-safe-e2e.php
+docker compose exec -T wpcli php /workspace/tests/transter-integration-tests.php
 ```
 
 La programación de sincronizaciones es única por pedido y argumentos, no
 global por hook; esto permite que varios pedidos tengan su propia sincronización
 pendiente sin duplicar acciones.
+
+## Gate de navegador local
+
+La validación de navegador se ejecuta únicamente con pedidos simulados y en el
+stack Docker local. El administrador mostró correctamente un pedido con estado
+pendiente y otro con tracking disponible, incluyendo ID Transter, estado,
+transportista, número de seguimiento, enlace HTTPS verificado, estado de
+sincronización y el botón de actualización manual. Los pedidos y el producto de
+la prueba fueron eliminados después de capturar la evidencia.
+
+La automatización del navegador no pudo completar una sesión de cliente para
+validar Mi cuenta ni forzar un viewport móvil en esta ejecución. Esas dos
+comprobaciones quedan pendientes y no deben marcarse como aprobadas por la
+salida HTML o por la prueba E2E aislada. Los logs de consola disponibles no
+mostraron errores de JavaScript del sitio; los avisos observados pertenecían a
+una extensión del navegador. Los avisos PHP vistos durante la página de prueba
+fueron diagnósticos locales de WooCommerce sobre el fixture y no quedaron en el
+flujo de producción.
+
+## Primera orden real
+
+No se crea una orden real para validar Transter. Cuando exista una orden
+legítima aceptada por el negocio, el procedimiento controlado es:
+
+```text
+docker compose exec -T wpcli wp horizon-fit transter send <ID_PEDIDO>
+docker compose exec -T wpcli wp horizon-fit transter sync <ID_PEDIDO>
+```
+
+La operación conserva el ID WooCommerce original, el ID remoto, la aceptación,
+el resultado de `GetOrden`, el tracking, el courier, la fecha de consulta y los
+errores en los metadatos/notas y en el logger existente. No se debe ejecutar
+`send` sobre una orden de prueba ni usar `--force` salvo una decisión operativa
+explícita. La presencia de tracking no cambia por sí sola el estado de entrega
+del pedido.
+
+## Despliegue y rollback
+
+El procedimiento productivo existente es `scripts/deploy-vps.sh`, ejecutado por
+el servicio systemd de autodeploy. Usa `/root/horizon-fit`, la rama configurada
+por `HF_DEPLOY_BRANCH` (por defecto `main`), exige `git merge --ff-only`, levanta
+Compose y recrea únicamente el storefront cuando corresponde. No se ejecutó
+push ni despliegue en este gate. El commit `0c157bb6` permanece local y está dos
+commits por delante de `origin/main`, por lo que primero debe ser revisado y
+publicado mediante el proceso autorizado del repositorio.
+
+Antes de desplegar, usar un checkout limpio del commit aprobado y comprobar que
+no contiene cambios del árbol de trabajo:
+
+```text
+git worktree add --detach ..\\horizon-fit-transter-release 0c157bb6
+git -C ..\\horizon-fit-transter-release status --short
+git -C ..\\horizon-fit-transter-release diff --check 0c157bb6^ 0c157bb6
+```
+
+El despliegue debe conservar las credenciales existentes de Transter fuera de
+Git, mantener las notificaciones desactivadas inicialmente y ejecutar después
+las dos pruebas de arriba en el entorno aislado. No se deben incluir los
+cambios no relacionados que aparecen en el checkout principal.
+
+Para rollback, registrar antes del despliegue el commit activo y restaurar ese
+commit mediante el mismo mecanismo `--ff-only`, o revertir únicamente el commit
+Transter en una rama de release revisada. No borrar metadatos ni acciones de
+Action Scheduler durante el rollback: conservan los argumentos por pedido y
+deben inspeccionarse antes de reactivar la sincronización. No se reenvían
+automáticamente pedidos históricos rechazados.
+
+Configuración inicial que debe permanecer desactivada: notificaciones de
+tracking y cualquier sincronización histórica confirmada. La sincronización
+automática solo se activa después de comprobar credenciales, estados de pedido,
+reglas de transporte y el primer envío legítimo.
 
 ## Estado de validación real
 
