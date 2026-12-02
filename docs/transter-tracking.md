@@ -140,6 +140,13 @@ Git, mantener las notificaciones desactivadas inicialmente y ejecutar después
 las dos pruebas de arriba en el entorno aislado. No se deben incluir los
 cambios no relacionados que aparecen en el checkout principal.
 
+La compatibilidad de runtime se comprobó en lectura: producción ejecuta
+WordPress 7.0, WooCommerce 10.7.0 y PHP 8.2.31; el entorno local ejecuta
+WordPress 7.0, WooCommerce 10.7.0 y PHP 8.2.30. En producción `transter status`
+reportó la integración configurada, sincronización automática de 15 minutos,
+actualización automática del estado WooCommerce desactivada y cero acciones
+Transter pendientes al cerrar este gate.
+
 Para rollback, registrar antes del despliegue el commit activo y restaurar ese
 commit mediante el mismo mecanismo `--ff-only`, o revertir únicamente el commit
 Transter en una rama de release revisada. No borrar metadatos ni acciones de
