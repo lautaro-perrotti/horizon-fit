@@ -15,20 +15,58 @@ const HF_TRANSTER_ENDPOINT = 'https://www.transter.com.ar/wp-content/plugins/tra
 const HF_TRANSTER_MAX_ATTEMPTS = 4;
 const HF_TRANSTER_ACTION_GROUP = 'horizon-fit-transter';
 
-const HF_TRANSTER_SENT_AT_META = '_hf_transter_sent_at';
-const HF_TRANSTER_REMOTE_ID_META = '_hf_transter_remote_id';
-const HF_TRANSTER_STATUS_META = '_hf_transter_status';
-const HF_TRANSTER_ATTEMPTS_META = '_hf_transter_attempts';
-const HF_TRANSTER_LAST_CODE_META = '_hf_transter_last_code';
-const HF_TRANSTER_LAST_MESSAGE_META = '_hf_transter_last_message';
-const HF_TRANSTER_CANCELLED_AT_META = '_hf_transter_cancelled_at';
-const HF_TRANSTER_LABEL_URL_META = '_hf_transter_label_url';
-const HF_TRANSTER_REMOTE_STATUS_CODE_META = '_hf_transter_remote_status_code';
-const HF_TRANSTER_REMOTE_STATUS_TEXT_META = '_hf_transter_remote_status_text';
-const HF_TRANSTER_EXTERNAL_TRACKING_META = '_hf_transter_external_tracking';
-const HF_TRANSTER_EXTERNAL_COURIER_META = '_hf_transter_external_courier';
-const HF_TRANSTER_LAST_SYNC_AT_META = '_hf_transter_last_sync_at';
+const HF_TRANSTER_SENT_AT_META = '_horizon_transter_sent_at';
+const HF_TRANSTER_REMOTE_ID_META = '_horizon_transter_order_id';
+const HF_TRANSTER_STATUS_META = '_horizon_transter_tracking_sync_status';
+const HF_TRANSTER_ATTEMPTS_META = '_horizon_transter_tracking_sync_attempts';
+const HF_TRANSTER_LAST_CODE_META = '_horizon_transter_last_code';
+const HF_TRANSTER_LAST_MESSAGE_META = '_horizon_transter_last_message';
+const HF_TRANSTER_CANCELLED_AT_META = '_horizon_transter_cancelled_at';
+const HF_TRANSTER_LABEL_URL_META = '_horizon_transter_label_url';
+const HF_TRANSTER_REMOTE_STATUS_CODE_META = '_horizon_transter_remote_status_code';
+const HF_TRANSTER_REMOTE_STATUS_TEXT_META = '_horizon_transter_remote_status_text';
+const HF_TRANSTER_EXTERNAL_TRACKING_META = '_horizon_transter_tracking_number';
+const HF_TRANSTER_EXTERNAL_COURIER_META = '_horizon_transter_external_courier';
+const HF_TRANSTER_TRACKING_URL_META = '_horizon_transter_tracking_url';
+const HF_TRANSTER_LAST_SYNC_AT_META = '_horizon_transter_tracking_last_checked_at';
+const HF_TRANSTER_TRACKING_UPDATED_AT_META = '_horizon_transter_tracking_updated_at';
+const HF_TRANSTER_NOTIFICATION_SENT_AT_META = '_horizon_transter_tracking_notification_sent_at';
 const HF_TRANSTER_SYNC_WINDOW = 2592000;
+
+/**
+ * Metadata written by the first implementation. Reads remain backward
+ * compatible, while every new write uses the canonical Horizon namespace.
+ */
+function hf_transter_legacy_meta_key($key) {
+    static $legacy = array(
+        '_horizon_transter_sent_at' => '_hf_transter_sent_at',
+        '_horizon_transter_order_id' => '_hf_transter_remote_id',
+        '_horizon_transter_tracking_sync_status' => '_hf_transter_status',
+        '_horizon_transter_tracking_sync_attempts' => '_hf_transter_attempts',
+        '_horizon_transter_last_code' => '_hf_transter_last_code',
+        '_horizon_transter_last_message' => '_hf_transter_last_message',
+        '_horizon_transter_cancelled_at' => '_hf_transter_cancelled_at',
+        '_horizon_transter_label_url' => '_hf_transter_label_url',
+        '_horizon_transter_remote_status_code' => '_hf_transter_remote_status_code',
+        '_horizon_transter_remote_status_text' => '_hf_transter_remote_status_text',
+        '_horizon_transter_tracking_number' => '_hf_transter_external_tracking',
+        '_horizon_transter_external_courier' => '_hf_transter_external_courier',
+        '_horizon_transter_tracking_last_checked_at' => '_hf_transter_last_sync_at',
+    );
+    return $legacy[$key] ?? '';
+}
+
+function hf_transter_get_meta($order, $key) {
+    if (! $order instanceof WC_Order) {
+        return '';
+    }
+    $value = $order->get_meta($key, true);
+    if ($value !== '' && $value !== null) {
+        return $value;
+    }
+    $legacy_key = hf_transter_legacy_meta_key($key);
+    return $legacy_key !== '' ? $order->get_meta($legacy_key, true) : $value;
+}
 
 function hf_transter_default_settings() {
     return array(
@@ -38,9 +76,10 @@ function hf_transter_default_settings() {
         'create_statuses'        => array('processing'),
         'auto_cancel'            => false,
         'auto_sync'              => true,
-        'sync_interval'          => 120,
+        'sync_interval'          => 30,
         'sync_woo_status'        => false,
         'validate_skus'          => true,
+        'tracking_notifications' => false,
         'get_sku_method'         => 'POST',
         'transport_map'          => '',
         'default_transport_id'   => '',
@@ -58,6 +97,7 @@ function hf_transter_normalize_settings($settings) {
     $normalized['auto_sync'] = ! empty($normalized['auto_sync']);
     $normalized['sync_woo_status'] = ! empty($normalized['sync_woo_status']);
     $normalized['validate_skus'] = ! empty($normalized['validate_skus']);
+    $normalized['tracking_notifications'] = ! empty($normalized['tracking_notifications']);
     $normalized['email'] = sanitize_email((string) $normalized['email']);
     $normalized['password'] = (string) $normalized['password'];
     $normalized['get_sku_method'] = strtoupper((string) $normalized['get_sku_method']) === 'DELETE' ? 'DELETE' : 'POST';
@@ -261,7 +301,7 @@ function hf_transter_build_order_payload($order, $settings = null) {
             'items' => $items,
             'metodo_transporte' => (string) ($transport['name'] ?? ''),
             'metodo_transporte_id' => (string) ($transport['id'] ?? ''),
-            'etiqueta' => esc_url_raw((string) $order->get_meta(HF_TRANSTER_LABEL_URL_META, true)),
+            'etiqueta' => esc_url_raw((string) hf_transter_get_meta($order, HF_TRANSTER_LABEL_URL_META)),
         ),
     );
 
@@ -328,8 +368,16 @@ function hf_transter_request($method, $payload) {
     if ('https' !== wp_parse_url($endpoint, PHP_URL_SCHEME)) {
         return hf_transter_parse_response(new WP_Error('hf_transter_insecure_endpoint', __('Transter requiere un endpoint HTTPS.', 'horizon-fit-commerce')));
     }
+    $method = strtoupper((string) $method);
+    if (hf_transter_is_test_mode()) {
+        $response = apply_filters('hf_transter_test_transport', null, $method, $payload, $endpoint);
+        if ($response === null) {
+            return hf_transter_parse_response(new WP_Error('hf_transter_test_transport_missing', __('Transter test mode está activo pero no hay un simulador registrado.', 'horizon-fit-commerce')));
+        }
+        return hf_transter_parse_response($response);
+    }
     $response = wp_remote_request($endpoint, array(
-        'method'      => strtoupper((string) $method),
+        'method'      => $method,
         'timeout'     => 20,
         'redirection' => 0,
         'headers'     => array('Content-Type' => 'application/json; charset=utf-8'),
@@ -345,6 +393,19 @@ function hf_transter_logger($level, $message, $context = array()) {
     }
     $context['source'] = 'horizon-fit-transter';
     wc_get_logger()->log($level, $message, $context);
+}
+
+/**
+ * Test mode is deliberately opt-in and fail-closed. When enabled, the
+ * integration can only use the test transport filter; it can never fall back
+ * to wp_remote_request and therefore cannot reach Transter production.
+ */
+function hf_transter_is_test_mode() {
+    if (defined('HF_TRANSTER_TEST_MODE') && HF_TRANSTER_TEST_MODE) {
+        return true;
+    }
+    $value = strtolower(trim((string) getenv('HF_TRANSTER_TEST_MODE')));
+    return in_array($value, array('1', 'true', 'yes'), true);
 }
 
 function hf_transter_check_sku($sku, $force = false) {
@@ -414,14 +475,60 @@ function hf_transter_parse_order_data($result) {
         }
     }
     $status = is_array($body['estado'] ?? null) ? $body['estado'] : array();
+    $tracking_url = '';
+    $courier = sanitize_text_field((string) ($body['external_courier'] ?? ''));
+    foreach (array('external_tracking_url', 'tracking_url', 'url_tracking') as $key) {
+        if (! empty($body[$key]) && is_scalar($body[$key])) {
+            $candidate = esc_url_raw((string) $body[$key]);
+            if (hf_transter_is_verified_tracking_url($candidate, $courier)) {
+                $tracking_url = $candidate;
+                break;
+            }
+        }
+    }
     return array(
         'id'               => sanitize_text_field((string) ($body['id'] ?? '')),
         'status_code'      => sanitize_key((string) ($status['code'] ?? '')),
         'status_text'      => sanitize_text_field((string) ($status['txt'] ?? '')),
         'external_tracking'=> sanitize_text_field((string) ($body['external_tracking'] ?? '')),
-        'external_courier' => sanitize_text_field((string) ($body['external_courier'] ?? '')),
+        'external_courier' => $courier,
+        'tracking_url'     => $tracking_url,
         'raw'              => $body,
     );
+}
+
+function hf_transter_is_verified_tracking_url($url, $courier = '') {
+    $url = esc_url_raw((string) $url);
+    $scheme = strtolower((string) wp_parse_url($url, PHP_URL_SCHEME));
+    $host = strtolower((string) wp_parse_url($url, PHP_URL_HOST));
+    if ($scheme !== 'https' || $host === '') {
+        return false;
+    }
+    $verified_hosts = apply_filters('hf_transter_verified_tracking_hosts', array(
+        'transter.com.ar',
+        'www.transter.com.ar',
+    ), $courier);
+    $verified_hosts = array_map('strtolower', array_filter(array_map('sanitize_text_field', (array) $verified_hosts)));
+    return in_array($host, $verified_hosts, true);
+}
+
+function hf_transter_response_order_id($result) {
+    if (empty($result['ok']) || ! is_array($result['body'] ?? null)) {
+        return '';
+    }
+    $body = $result['body'];
+    foreach (array('data', 'orden', 'order', 'result') as $wrapper) {
+        if (isset($body[$wrapper]) && is_array($body[$wrapper])) {
+            $body = $body[$wrapper];
+            break;
+        }
+    }
+    foreach (array('id', 'order_id', 'orden_id', 'remote_id') as $key) {
+        if (isset($body[$key]) && is_scalar($body[$key]) && trim((string) $body[$key]) !== '') {
+            return sanitize_text_field((string) $body[$key]);
+        }
+    }
+    return '';
 }
 
 function hf_transter_is_terminal_status($status) {
@@ -430,34 +537,71 @@ function hf_transter_is_terminal_status($status) {
     return in_array($status, apply_filters('hf_transter_terminal_statuses', $terminal), true);
 }
 
+function hf_transter_verified_tracking_url($order) {
+    $url = esc_url_raw((string) hf_transter_get_meta($order, HF_TRANSTER_TRACKING_URL_META));
+    return hf_transter_is_verified_tracking_url($url, (string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_COURIER_META)) ? $url : '';
+}
+
+/**
+ * Optional first-tracking notification through WordPress/WooCommerce mail.
+ * Disabled by default so historical syncs never send unsolicited messages.
+ */
+function hf_transter_maybe_notify_tracking($order, $data) {
+    if (! $order instanceof WC_Order || ! is_array($data)) {
+        return false;
+    }
+    $settings = hf_transter_settings();
+    if (empty($settings['tracking_notifications']) || hf_transter_get_meta($order, HF_TRANSTER_NOTIFICATION_SENT_AT_META)) {
+        return false;
+    }
+    $email = sanitize_email((string) $order->get_billing_email());
+    $tracking = trim((string) ($data['external_tracking'] ?? ''));
+    if ($email === '' || $tracking === '') {
+        return false;
+    }
+    $subject = sprintf(__('Seguimiento de tu pedido #%s', 'horizon-fit-commerce'), $order->get_order_number());
+    $message = sprintf(
+        __('Tu pedido #%1$s ya tiene información de seguimiento. Código: %2$s.', 'horizon-fit-commerce'),
+        $order->get_order_number(),
+        $tracking
+    );
+    $url = trim((string) ($data['tracking_url'] ?? ''));
+    if ($url !== '') {
+        $message .= "\n\n" . sprintf(__('Consultar seguimiento: %s', 'horizon-fit-commerce'), $url);
+    }
+    if (! wp_mail($email, $subject, $message)) {
+        hf_transter_logger('warning', 'No se pudo enviar la notificación de tracking de Transter.', array('order_id' => $order->get_id()));
+        return false;
+    }
+    $order->update_meta_data(HF_TRANSTER_NOTIFICATION_SENT_AT_META, gmdate('c'));
+    $order->save_meta_data();
+    return true;
+}
+
 function hf_transter_schedule_next_sync($order) {
     $settings = hf_transter_settings();
     if (empty($settings['auto_sync']) || ! hf_transter_is_enabled()) {
         return false;
     }
-    $sent_at = strtotime((string) $order->get_meta(HF_TRANSTER_SENT_AT_META, true));
+    $sent_at = strtotime((string) hf_transter_get_meta($order, HF_TRANSTER_SENT_AT_META));
     if ($sent_at && $sent_at < time() - HF_TRANSTER_SYNC_WINDOW) {
         return false;
     }
     $delay = max(15, (int) $settings['sync_interval']) * MINUTE_IN_SECONDS;
-    if (function_exists('as_schedule_single_action')) {
-        as_schedule_single_action(time() + $delay, 'hf_transter_sync_order_action', array(absint($order->get_id())), HF_TRANSTER_ACTION_GROUP, true);
-        return true;
-    }
     return hf_transter_schedule_action('hf_transter_sync_order_action', $order->get_id(), $delay);
 }
 
-function hf_transter_sync_order($order_id, $allow_disabled = false, $reschedule = true) {
+function hf_transter_sync_order($order_id, $allow_disabled = false, $reschedule = true, $allow_notification = true) {
     if ((! $allow_disabled && ! hf_transter_is_enabled()) || ($allow_disabled && ! hf_transter_is_configured()) || ! function_exists('wc_get_order')) {
         return false;
     }
     $order = wc_get_order(absint($order_id));
-    if (! $order instanceof WC_Order || ! $order->get_meta(HF_TRANSTER_SENT_AT_META, true)) {
+    if (! $order instanceof WC_Order || ! hf_transter_get_meta($order, HF_TRANSTER_SENT_AT_META)) {
         return false;
     }
 
     $settings = hf_transter_settings();
-    $remote_id = trim((string) $order->get_meta(HF_TRANSTER_REMOTE_ID_META, true));
+    $remote_id = trim((string) hf_transter_get_meta($order, HF_TRANSTER_REMOTE_ID_META));
     $remote_id = $remote_id !== '' ? $remote_id : hf_transter_order_identifier($order);
     $result = hf_transter_request('POST', array(
         'user' => array('email' => $settings['email'], 'password' => $settings['password']),
@@ -476,8 +620,8 @@ function hf_transter_sync_order($order_id, $allow_disabled = false, $reschedule 
     }
 
     $data = hf_transter_parse_order_data($result);
-    if ($data === array() || ($data['status_code'] === '' && $data['status_text'] === '')) {
-        $invalid = array('code' => 0, 'message' => __('Transter respondió sin el nodo estado esperado por API v1.5.', 'horizon-fit-commerce'));
+    if ($data === array() || ($data['id'] === '' && $data['status_code'] === '' && $data['status_text'] === '' && $data['external_tracking'] === '' && $data['external_courier'] === '')) {
+        $invalid = array('code' => 0, 'message' => __('Transter respondió sin datos de pedido utilizables.', 'horizon-fit-commerce'));
         hf_transter_save_result($order, $invalid, 'sync_error');
         hf_transter_logger('warning', sprintf('Respuesta GetOrden incompleta para pedido %d.', $order->get_id()));
         if ($reschedule) {
@@ -486,16 +630,42 @@ function hf_transter_sync_order($order_id, $allow_disabled = false, $reschedule 
         return false;
     }
 
-    $previous_code = (string) $order->get_meta(HF_TRANSTER_REMOTE_STATUS_CODE_META, true);
-    $previous_text = (string) $order->get_meta(HF_TRANSTER_REMOTE_STATUS_TEXT_META, true);
-    $order->update_meta_data(HF_TRANSTER_REMOTE_STATUS_CODE_META, $data['status_code']);
-    $order->update_meta_data(HF_TRANSTER_REMOTE_STATUS_TEXT_META, $data['status_text']);
-    $order->update_meta_data(HF_TRANSTER_EXTERNAL_TRACKING_META, $data['external_tracking']);
-    $order->update_meta_data(HF_TRANSTER_EXTERNAL_COURIER_META, $data['external_courier']);
+    if ($data['id'] === '') {
+        $data['id'] = $remote_id;
+    }
+
+    $previous_code = (string) hf_transter_get_meta($order, HF_TRANSTER_REMOTE_STATUS_CODE_META);
+    $previous_text = (string) hf_transter_get_meta($order, HF_TRANSTER_REMOTE_STATUS_TEXT_META);
+    if ($data['status_code'] !== '') {
+        $order->update_meta_data(HF_TRANSTER_REMOTE_STATUS_CODE_META, $data['status_code']);
+    }
+    if ($data['status_text'] !== '') {
+        $order->update_meta_data(HF_TRANSTER_REMOTE_STATUS_TEXT_META, $data['status_text']);
+    }
+    $previous_tracking = trim((string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_TRACKING_META));
+    $previous_courier = trim((string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_COURIER_META));
+    if ($data['external_tracking'] !== '') {
+        $order->update_meta_data(HF_TRANSTER_EXTERNAL_TRACKING_META, $data['external_tracking']);
+        if ($previous_tracking !== $data['external_tracking']) {
+            $order->update_meta_data(HF_TRANSTER_TRACKING_UPDATED_AT_META, gmdate('c'));
+        }
+    }
+    if ($data['external_courier'] !== '') {
+        $order->update_meta_data(HF_TRANSTER_EXTERNAL_COURIER_META, $data['external_courier']);
+    }
+    if ($data['tracking_url'] !== '') {
+        $order->update_meta_data(HF_TRANSTER_TRACKING_URL_META, $data['tracking_url']);
+    }
     hf_transter_save_result($order, $result, 'synced');
 
-    if ($previous_code !== $data['status_code'] || $previous_text !== $data['status_text']) {
-        $order->add_order_note(sprintf(__('Transter actualizó el estado a: %1$s (%2$s).', 'horizon-fit-commerce'), $data['status_text'] ?: $data['status_code'], $data['status_code']));
+    if ($allow_notification && $data['external_tracking'] !== '' && $previous_tracking === '') {
+        hf_transter_maybe_notify_tracking($order, $data);
+    }
+
+    $effective_code = $data['status_code'] !== '' ? $data['status_code'] : $previous_code;
+    $effective_text = $data['status_text'] !== '' ? $data['status_text'] : $previous_text;
+    if ($previous_code !== $effective_code || $previous_text !== $effective_text) {
+        $order->add_order_note(sprintf(__('Transter actualizó el estado a: %1$s (%2$s).', 'horizon-fit-commerce'), $effective_text ?: $effective_code, $effective_code));
     }
 
     if (! empty($settings['sync_woo_status'])) {
@@ -516,22 +686,33 @@ function hf_transter_sync_order($order_id, $allow_disabled = false, $reschedule 
 
 function hf_transter_schedule_action($hook, $order_id, $delay = 0) {
     $args = array(absint($order_id));
-    if (function_exists('as_has_scheduled_action') && as_has_scheduled_action($hook, $args, HF_TRANSTER_ACTION_GROUP)) {
+    $lock_key = 'hf_transter_schedule_' . sanitize_key($hook) . '_' . absint($order_id);
+    if (! add_option($lock_key, time(), '', false)) {
         return false;
     }
-    if (function_exists('as_schedule_single_action')) {
-        as_schedule_single_action(time() + max(0, (int) $delay), $hook, $args, HF_TRANSTER_ACTION_GROUP, true);
-        return true;
+    try {
+        if (function_exists('as_has_scheduled_action') && as_has_scheduled_action($hook, $args, HF_TRANSTER_ACTION_GROUP)) {
+            return false;
+        }
+        if (function_exists('as_schedule_single_action')) {
+            // Action Scheduler's unique flag is global to hook/group in some
+            // versions and can incorrectly suppress different orders. The
+            // per-order check above is the real idempotency boundary.
+            as_schedule_single_action(time() + max(0, (int) $delay), $hook, $args, HF_TRANSTER_ACTION_GROUP, false);
+            return true;
+        }
+        if (! wp_next_scheduled($hook, $args)) {
+            wp_schedule_single_event(time() + max(0, (int) $delay), $hook, $args);
+            return true;
+        }
+        return false;
+    } finally {
+        delete_option($lock_key);
     }
-    if (! wp_next_scheduled($hook, $args)) {
-        wp_schedule_single_event(time() + max(0, (int) $delay), $hook, $args);
-        return true;
-    }
-    return false;
 }
 
 function hf_transter_schedule_retry($order, $hook) {
-    $attempts = (int) $order->get_meta(HF_TRANSTER_ATTEMPTS_META, true);
+    $attempts = (int) hf_transter_get_meta($order, HF_TRANSTER_ATTEMPTS_META);
     $delays = array(300, 1800, 7200);
     if ($attempts >= HF_TRANSTER_MAX_ATTEMPTS || ! isset($delays[$attempts - 1])) {
         return false;
@@ -554,7 +735,7 @@ function hf_transter_send_order($order_id, $force = false, $allow_disabled = fal
     if (! $order instanceof WC_Order) {
         return false;
     }
-    if (! $force && $order->get_meta(HF_TRANSTER_SENT_AT_META, true)) {
+    if (! $force && hf_transter_get_meta($order, HF_TRANSTER_SENT_AT_META)) {
         return true;
     }
 
@@ -568,7 +749,7 @@ function hf_transter_send_order($order_id, $force = false, $allow_disabled = fal
     }
 
     try {
-        $attempts = (int) $order->get_meta(HF_TRANSTER_ATTEMPTS_META, true) + 1;
+        $attempts = (int) hf_transter_get_meta($order, HF_TRANSTER_ATTEMPTS_META) + 1;
         $order->update_meta_data(HF_TRANSTER_ATTEMPTS_META, $attempts);
         $order->save_meta_data();
 
@@ -606,12 +787,14 @@ function hf_transter_send_order($order_id, $force = false, $allow_disabled = fal
         $duplicate = 503 === (int) ($result['code'] ?? 0);
         if (! empty($result['ok']) || $duplicate) {
             $sent_at = gmdate('c');
+            $response_order_id = hf_transter_response_order_id($result);
+            $remote_id = $response_order_id !== '' ? $response_order_id : $built['payload']['orden']['id'];
             $order->update_meta_data(HF_TRANSTER_SENT_AT_META, $sent_at);
-            $order->update_meta_data(HF_TRANSTER_REMOTE_ID_META, $built['payload']['orden']['id']);
+            $order->update_meta_data(HF_TRANSTER_REMOTE_ID_META, $remote_id);
             hf_transter_save_result($order, $result, $duplicate ? 'duplicate_confirmed' : 'sent');
             $order->add_order_note($duplicate
                 ? __('Transter confirmó que la orden ya existía; se tomó como sincronizada.', 'horizon-fit-commerce')
-                : sprintf(__('Orden enviada a Transter con identificador %s.', 'horizon-fit-commerce'), $built['payload']['orden']['id'])
+                : sprintf(__('Orden enviada a Transter con identificador %s.', 'horizon-fit-commerce'), $remote_id)
             );
             hf_transter_schedule_next_sync($order);
             hf_transter_logger('info', sprintf('Pedido %d sincronizado con Transter (código %d).', $order->get_id(), (int) ($result['code'] ?? 0)));
@@ -638,11 +821,11 @@ function hf_transter_cancel_order($order_id, $allow_disabled = false) {
         return false;
     }
     $order = wc_get_order(absint($order_id));
-    if (! $order instanceof WC_Order || ! $order->get_meta(HF_TRANSTER_SENT_AT_META, true) || $order->get_meta(HF_TRANSTER_CANCELLED_AT_META, true)) {
+    if (! $order instanceof WC_Order || ! hf_transter_get_meta($order, HF_TRANSTER_SENT_AT_META) || hf_transter_get_meta($order, HF_TRANSTER_CANCELLED_AT_META)) {
         return false;
     }
     $settings = hf_transter_settings();
-    $remote_id = trim((string) $order->get_meta(HF_TRANSTER_REMOTE_ID_META, true));
+    $remote_id = trim((string) hf_transter_get_meta($order, HF_TRANSTER_REMOTE_ID_META));
     $result = hf_transter_request('DELETE', array(
         'user' => array('email' => $settings['email'], 'password' => $settings['password']),
         'orden' => array('id' => $remote_id !== '' ? $remote_id : hf_transter_order_identifier($order)),
@@ -683,11 +866,11 @@ function hf_transter_order_actions($actions, $order) {
     if (! $order instanceof WC_Order || ! hf_transter_is_configured()) {
         return $actions;
     }
-    if (! $order->get_meta(HF_TRANSTER_SENT_AT_META, true)) {
+    if (! hf_transter_get_meta($order, HF_TRANSTER_SENT_AT_META)) {
         $actions['hf_transter_send'] = __('Enviar a Transter', 'horizon-fit-commerce');
     } else {
         $actions['hf_transter_sync'] = __('Actualizar estado desde Transter', 'horizon-fit-commerce');
-        if (! $order->get_meta(HF_TRANSTER_CANCELLED_AT_META, true)) {
+        if (! hf_transter_get_meta($order, HF_TRANSTER_CANCELLED_AT_META)) {
             $actions['hf_transter_cancel'] = __('Anular en Transter', 'horizon-fit-commerce');
         }
     }
@@ -721,26 +904,41 @@ function hf_transter_render_order_label_field($order) {
     if (! $order instanceof WC_Order) {
         return;
     }
-    $value = (string) $order->get_meta(HF_TRANSTER_LABEL_URL_META, true);
-    $remote_status = (string) $order->get_meta(HF_TRANSTER_REMOTE_STATUS_TEXT_META, true);
-    $remote_code = (string) $order->get_meta(HF_TRANSTER_REMOTE_STATUS_CODE_META, true);
-    $tracking = (string) $order->get_meta(HF_TRANSTER_EXTERNAL_TRACKING_META, true);
-    $courier = (string) $order->get_meta(HF_TRANSTER_EXTERNAL_COURIER_META, true);
-    $last_sync = (string) $order->get_meta(HF_TRANSTER_LAST_SYNC_AT_META, true);
+    $value = (string) hf_transter_get_meta($order, HF_TRANSTER_LABEL_URL_META);
+    $remote_id = (string) hf_transter_get_meta($order, HF_TRANSTER_REMOTE_ID_META);
+    $remote_status = (string) hf_transter_get_meta($order, HF_TRANSTER_REMOTE_STATUS_TEXT_META);
+    $remote_code = (string) hf_transter_get_meta($order, HF_TRANSTER_REMOTE_STATUS_CODE_META);
+    $tracking = (string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_TRACKING_META);
+    $courier = (string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_COURIER_META);
+    $tracking_url = hf_transter_verified_tracking_url($order);
+    $last_sync = (string) hf_transter_get_meta($order, HF_TRANSTER_LAST_SYNC_AT_META);
+    $sync_status = (string) hf_transter_get_meta($order, HF_TRANSTER_STATUS_META);
+    $attempts = (int) hf_transter_get_meta($order, HF_TRANSTER_ATTEMPTS_META);
+    $last_message = (string) hf_transter_get_meta($order, HF_TRANSTER_LAST_MESSAGE_META);
     ?>
     <p class="form-field form-field-wide">
         <label for="hf-transter-label-url"><?php esc_html_e('URL de etiqueta Transter', 'horizon-fit-commerce'); ?></label>
         <input id="hf-transter-label-url" type="url" name="hf_transter_label_url" value="<?php echo esc_attr($value); ?>" placeholder="https://...">
         <span class="description"><?php esc_html_e('Opcional. Transter descargará la etiqueta desde esta URL al recibir la orden.', 'horizon-fit-commerce'); ?></span>
     </p>
-    <?php if ($order->get_meta(HF_TRANSTER_SENT_AT_META, true)) : ?>
+    <?php if (hf_transter_get_meta($order, HF_TRANSTER_SENT_AT_META)) : ?>
         <div class="form-field form-field-wide">
+            <?php if ($remote_id !== '') : ?><strong><?php esc_html_e('ID Transter:', 'horizon-fit-commerce'); ?></strong> <?php echo esc_html($remote_id); ?><br><?php endif; ?>
             <strong><?php esc_html_e('Estado Transter:', 'horizon-fit-commerce'); ?></strong>
             <?php echo esc_html($remote_status !== '' ? $remote_status : __('Pendiente de consultar', 'horizon-fit-commerce')); ?>
             <?php if ($remote_code !== '') : ?><code><?php echo esc_html($remote_code); ?></code><?php endif; ?><br>
             <?php if ($courier !== '') : ?><strong><?php esc_html_e('Transportista:', 'horizon-fit-commerce'); ?></strong> <?php echo esc_html($courier); ?><br><?php endif; ?>
             <?php if ($tracking !== '') : ?><strong><?php esc_html_e('Seguimiento:', 'horizon-fit-commerce'); ?></strong> <?php echo esc_html($tracking); ?><br><?php endif; ?>
+            <?php if ($tracking_url !== '') : ?><a href="<?php echo esc_url($tracking_url); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e('Abrir seguimiento verificado', 'horizon-fit-commerce'); ?></a><br><?php endif; ?>
+            <?php if ($sync_status !== '') : ?><strong><?php esc_html_e('Sincronización:', 'horizon-fit-commerce'); ?></strong> <?php echo esc_html($sync_status); ?> (<?php echo esc_html((string) $attempts); ?> <?php esc_html_e('intentos', 'horizon-fit-commerce'); ?>)<br><?php endif; ?>
+            <?php if ($last_message !== '' && $sync_status !== 'synced' && $sync_status !== 'sent') : ?><span class="description"><?php echo esc_html($last_message); ?></span><br><?php endif; ?>
             <?php if ($last_sync !== '') : ?><span class="description"><?php printf(esc_html__('Ultima consulta: %s UTC', 'horizon-fit-commerce'), esc_html($last_sync)); ?></span><?php endif; ?>
+            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="margin-top:8px;">
+                <input type="hidden" name="action" value="hf_transter_manual_sync">
+                <input type="hidden" name="order_id" value="<?php echo esc_attr($order->get_id()); ?>">
+                <?php wp_nonce_field('hf_transter_manual_sync_' . $order->get_id()); ?>
+                <button type="submit" class="button"><?php esc_html_e('Actualizar seguimiento de Transter', 'horizon-fit-commerce'); ?></button>
+            </form>
         </div>
     <?php endif; ?>
     <?php
@@ -760,24 +958,48 @@ function hf_transter_save_order_label_field($order_id) {
 }
 add_action('woocommerce_process_shop_order_meta', 'hf_transter_save_order_label_field');
 
+function hf_transter_manual_sync_request() {
+    $order_id = absint($_POST['order_id'] ?? 0);
+    if (! $order_id || ! current_user_can('edit_shop_order', $order_id)) {
+        wp_die(esc_html__('No autorizado.', 'horizon-fit-commerce'), 403);
+    }
+    check_admin_referer('hf_transter_manual_sync_' . $order_id);
+
+    $order = wc_get_order($order_id);
+    if (! $order instanceof WC_Order || ! hf_transter_get_meta($order, HF_TRANSTER_SENT_AT_META)) {
+        wp_die(esc_html__('El pedido todavía no está informado a Transter.', 'horizon-fit-commerce'), 400);
+    }
+    $lock_key = 'hf_transter_manual_sync_' . $order_id;
+    if (! get_transient($lock_key)) {
+        set_transient($lock_key, 1, 15);
+        hf_transter_schedule_action('hf_transter_manual_sync_order_action', $order_id);
+    }
+    $redirect = wp_get_referer() ?: admin_url('edit.php?post_type=shop_order');
+    wp_safe_redirect(add_query_arg('hf_transter_sync_queued', '1', $redirect));
+    exit;
+}
+add_action('admin_post_hf_transter_manual_sync', 'hf_transter_manual_sync_request');
+
 function hf_transter_render_customer_tracking($order) {
     if (! $order instanceof WC_Order) {
         return;
     }
-    $tracking = trim((string) $order->get_meta(HF_TRANSTER_EXTERNAL_TRACKING_META, true));
-    $courier = trim((string) $order->get_meta(HF_TRANSTER_EXTERNAL_COURIER_META, true));
-    $status = trim((string) $order->get_meta(HF_TRANSTER_REMOTE_STATUS_TEXT_META, true));
-    if ($tracking === '' && $status === '') {
+    $tracking = trim((string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_TRACKING_META));
+    $courier = trim((string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_COURIER_META));
+    $status = trim((string) hf_transter_get_meta($order, HF_TRANSTER_REMOTE_STATUS_TEXT_META));
+    $sent = (bool) hf_transter_get_meta($order, HF_TRANSTER_SENT_AT_META);
+    $tracking_url = hf_transter_verified_tracking_url($order);
+    if ($tracking === '' && $status === '' && ! $sent) {
         return;
     }
     ?>
     <section class="woocommerce-order-transter">
         <h2><?php esc_html_e('Seguimiento del envio', 'horizon-fit-commerce'); ?></h2>
-        <?php if ($status !== '') : ?><p><strong><?php esc_html_e('Estado:', 'horizon-fit-commerce'); ?></strong> <?php echo esc_html($status); ?></p><?php endif; ?>
+        <?php if ($status !== '') : ?><p><strong><?php esc_html_e('Estado:', 'horizon-fit-commerce'); ?></strong> <?php echo esc_html($status); ?></p><?php elseif ($sent && $tracking === '') : ?><p><?php esc_html_e('El pedido ya fue informado a Transter. El código de seguimiento aparecerá cuando el transportista lo confirme.', 'horizon-fit-commerce'); ?></p><?php endif; ?>
         <?php if ($courier !== '') : ?><p><strong><?php esc_html_e('Transportista:', 'horizon-fit-commerce'); ?></strong> <?php echo esc_html($courier); ?></p><?php endif; ?>
         <?php if ($tracking !== '') : ?>
             <p><strong><?php esc_html_e('Codigo de seguimiento:', 'horizon-fit-commerce'); ?></strong> <?php echo esc_html($tracking); ?><br>
-            <a href="https://www.transter.com.ar/seguimiento-de-pedidos/" target="_blank" rel="noopener noreferrer"><?php esc_html_e('Consultar seguimiento en Transter', 'horizon-fit-commerce'); ?></a></p>
+            <?php if ($tracking_url !== '') : ?><a href="<?php echo esc_url($tracking_url); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e('Consultar seguimiento', 'horizon-fit-commerce'); ?></a><?php endif; ?></p>
         <?php endif; ?>
     </section>
     <?php
@@ -788,8 +1010,9 @@ function hf_transter_render_email_tracking($order, $sent_to_admin, $plain_text) 
     if ($sent_to_admin || ! $order instanceof WC_Order) {
         return;
     }
-    $tracking = trim((string) $order->get_meta(HF_TRANSTER_EXTERNAL_TRACKING_META, true));
-    $courier = trim((string) $order->get_meta(HF_TRANSTER_EXTERNAL_COURIER_META, true));
+    $tracking = trim((string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_TRACKING_META));
+    $courier = trim((string) hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_COURIER_META));
+    $tracking_url = hf_transter_verified_tracking_url($order);
     if ($tracking === '') {
         return;
     }
@@ -797,13 +1020,14 @@ function hf_transter_render_email_tracking($order, $sent_to_admin, $plain_text) 
         echo "\n" . esc_html__('Seguimiento del envio', 'horizon-fit-commerce') . "\n";
         echo esc_html__('Transportista:', 'horizon-fit-commerce') . ' ' . esc_html($courier ?: 'Transter') . "\n";
         echo esc_html__('Codigo:', 'horizon-fit-commerce') . ' ' . esc_html($tracking) . "\n";
-        echo "https://www.transter.com.ar/seguimiento-de-pedidos/\n";
+        if ($tracking_url !== '') { echo $tracking_url . "\n"; }
         return;
     }
     echo '<h2>' . esc_html__('Seguimiento del envio', 'horizon-fit-commerce') . '</h2>';
     echo '<p><strong>' . esc_html__('Transportista:', 'horizon-fit-commerce') . '</strong> ' . esc_html($courier ?: 'Transter') . '<br>';
     echo '<strong>' . esc_html__('Codigo:', 'horizon-fit-commerce') . '</strong> ' . esc_html($tracking) . '<br>';
-    echo '<a href="https://www.transter.com.ar/seguimiento-de-pedidos/">' . esc_html__('Consultar seguimiento', 'horizon-fit-commerce') . '</a></p>';
+    if ($tracking_url !== '') { echo '<a href="' . esc_url($tracking_url) . '">' . esc_html__('Consultar seguimiento', 'horizon-fit-commerce') . '</a>'; }
+    echo '</p>';
 }
 add_action('woocommerce_email_after_order_table', 'hf_transter_render_email_tracking', 20, 3);
 
@@ -862,6 +1086,7 @@ function hf_transter_render_admin() {
             'sync_interval' => absint($_POST['hf_transter_sync_interval'] ?? 120),
             'sync_woo_status' => ! empty($_POST['hf_transter_sync_woo_status']),
             'validate_skus' => ! empty($_POST['hf_transter_validate_skus']),
+            'tracking_notifications' => ! empty($_POST['hf_transter_tracking_notifications']),
             'get_sku_method' => wp_unslash($_POST['hf_transter_get_sku_method'] ?? 'POST'),
             'transport_map' => wp_unslash($_POST['hf_transter_transport_map'] ?? ''),
             'default_transport_id' => wp_unslash($_POST['hf_transter_default_transport_id'] ?? ''),
@@ -887,7 +1112,8 @@ function hf_transter_render_admin() {
             <tr><th><label for="hf-transter-password"><?php esc_html_e('Contraseña de Transter', 'horizon-fit-commerce'); ?></label></th><td><input id="hf-transter-password" type="password" name="hf_transter_password" value="" class="regular-text" autocomplete="new-password" placeholder="<?php echo esc_attr($password_configured ? __('Configurada; dejar vacío para conservar', 'horizon-fit-commerce') : __('Ingresar contraseña', 'horizon-fit-commerce')); ?>"><br><label><input type="checkbox" name="hf_transter_clear_password" value="1"> <?php esc_html_e('Eliminar contraseña guardada', 'horizon-fit-commerce'); ?></label><p class="description"><?php esc_html_e('También puede definirse en el servidor con HF_TRANSTER_EMAIL y HF_TRANSTER_PASSWORD; esas variables tienen prioridad.', 'horizon-fit-commerce'); ?></p></td></tr>
             <tr><th><?php esc_html_e('Enviar al alcanzar', 'horizon-fit-commerce'); ?></th><td><?php foreach (array('processing' => 'Procesando', 'completed' => 'Completado', 'on-hold' => 'En espera') as $status => $label) : ?><label style="display:block;"><input type="checkbox" name="hf_transter_create_statuses[]" value="<?php echo esc_attr($status); ?>" <?php checked(in_array($status, $settings['create_statuses'], true)); ?>> <?php echo esc_html($label); ?></label><?php endforeach; ?></td></tr>
             <tr><th><?php esc_html_e('Cancelaciones', 'horizon-fit-commerce'); ?></th><td><label><input type="checkbox" name="hf_transter_auto_cancel" value="1" <?php checked($settings['auto_cancel']); ?>> <?php esc_html_e('Intentar anular en Transter cuando WooCommerce pase a Cancelado', 'horizon-fit-commerce'); ?></label></td></tr>
-            <tr><th><?php esc_html_e('Seguimiento automático', 'horizon-fit-commerce'); ?></th><td><label><input type="checkbox" name="hf_transter_auto_sync" value="1" <?php checked($settings['auto_sync']); ?>> <?php esc_html_e('Consultar periódicamente estado, transportista y tracking de pedidos enviados', 'horizon-fit-commerce'); ?></label><br><label><?php esc_html_e('Frecuencia:', 'horizon-fit-commerce'); ?> <select name="hf_transter_sync_interval"><?php foreach (array(15 => '15 minutos', 30 => '30 minutos', 60 => '1 hora', 120 => '2 horas', 360 => '6 horas', 720 => '12 horas') as $minutes => $label) : ?><option value="<?php echo esc_attr($minutes); ?>" <?php selected($settings['sync_interval'], $minutes); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select></label><p class="description"><?php esc_html_e('La consulta se detiene al llegar a un estado final o después de 30 días.', 'horizon-fit-commerce'); ?></p></td></tr>
+            <tr><th><?php esc_html_e('Seguimiento automático', 'horizon-fit-commerce'); ?></th><td><label><input type="checkbox" name="hf_transter_auto_sync" value="1" <?php checked($settings['auto_sync']); ?>> <?php esc_html_e('Consultar periódicamente estado, transportista y tracking de pedidos enviados', 'horizon-fit-commerce'); ?></label><br><label><?php esc_html_e('Frecuencia:', 'horizon-fit-commerce'); ?> <select name="hf_transter_sync_interval"><?php foreach (array(15 => '15 minutos', 30 => '30 minutos', 60 => '1 hora', 120 => '2 horas', 360 => '6 horas', 720 => '12 horas') as $minutes => $label) : ?><option value="<?php echo esc_attr($minutes); ?>" <?php selected($settings['sync_interval'], $minutes); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select></label><p class="description"><?php esc_html_e('La consulta se detiene al llegar a un estado final o después de 30 días. No consulta en cada visita.', 'horizon-fit-commerce'); ?></p></td></tr>
+            <tr><th><?php esc_html_e('Notificación de tracking', 'horizon-fit-commerce'); ?></th><td><label><input type="checkbox" name="hf_transter_tracking_notifications" value="1" <?php checked($settings['tracking_notifications']); ?>> <?php esc_html_e('Enviar un único email cuando aparezca por primera vez un código válido', 'horizon-fit-commerce'); ?></label><p class="description"><?php esc_html_e('Queda desactivado por defecto y no envía mensajes de WhatsApp.', 'horizon-fit-commerce'); ?></p></td></tr>
             <tr><th><?php esc_html_e('Estado de WooCommerce', 'horizon-fit-commerce'); ?></th><td><label><input type="checkbox" name="hf_transter_sync_woo_status" value="1" <?php checked($settings['sync_woo_status']); ?>> <?php esc_html_e('Marcar Completado/Cancelado cuando Transter informe un estado final equivalente', 'horizon-fit-commerce'); ?></label><p class="description"><?php esc_html_e('Conservador: queda desactivado por defecto. El estado remoto y el tracking se guardan igual.', 'horizon-fit-commerce'); ?></p></td></tr>
             <tr><th><?php esc_html_e('Validación de SKU', 'horizon-fit-commerce'); ?></th><td><label><input type="checkbox" name="hf_transter_validate_skus" value="1" <?php checked($settings['validate_skus']); ?>> <?php esc_html_e('Consultar cada SKU en Transter antes de crear la orden', 'horizon-fit-commerce'); ?></label><br><select name="hf_transter_get_sku_method"><option value="POST" <?php selected($settings['get_sku_method'], 'POST'); ?>>POST (indicado por el texto)</option><option value="DELETE" <?php selected($settings['get_sku_method'], 'DELETE'); ?>>DELETE (indicado por el ejemplo)</option></select></td></tr>
             <tr><th><label for="hf-transter-map"><?php esc_html_e('Mapeo de transportes', 'horizon-fit-commerce'); ?></label></th><td><textarea id="hf-transter-map" name="hf_transter_transport_map" rows="9" class="large-text code" placeholder="flat_rate:3=Next Day|Next Day"><?php echo esc_textarea($settings['transport_map']); ?></textarea><p class="description"><?php esc_html_e('Una regla por línea: metodo_woo:instancia=metodo_transporte_id|metodo_transporte. También puede usarse solo metodo_woo.', 'horizon-fit-commerce'); ?></p></td></tr>
@@ -976,5 +1202,60 @@ if (defined('WP_CLI') && WP_CLI) {
         if (empty($result['ok'])) {
             WP_CLI::halt(1);
         }
+    });
+    WP_CLI::add_command('horizon-fit transter self-test', static function () {
+        $checks = array();
+        $checks['documented_get_order_fields'] = hf_transter_parse_order_data(array(
+            'ok' => true,
+            'body' => array(
+                'id' => 'order-read-only-test',
+                'external_tracking' => 'tracking-read-only-test',
+                'external_courier' => 'courier-read-only-test',
+            ),
+        ));
+        if ($checks['documented_get_order_fields']['id'] !== 'order-read-only-test' || $checks['documented_get_order_fields']['external_tracking'] !== 'tracking-read-only-test') {
+            WP_CLI::error('Falló el parser de campos documentados de GetOrden.');
+        }
+        $checks['https_url_only'] = hf_transter_parse_order_data(array(
+            'ok' => true,
+            'body' => array('external_tracking' => 'tracking-test', 'tracking_url' => 'http://not-accepted.test'),
+        ));
+        if ($checks['https_url_only']['tracking_url'] !== '') {
+            WP_CLI::error('Se aceptó una URL de tracking no HTTPS.');
+        }
+        $order = new WC_Order();
+        $order->update_meta_data(HF_TRANSTER_EXTERNAL_TRACKING_META, 'tracking-memory-test');
+        if (hf_transter_get_meta($order, HF_TRANSTER_EXTERNAL_TRACKING_META) !== 'tracking-memory-test') {
+            WP_CLI::error('Falló la lectura de metadatos canónicos.');
+        }
+        WP_CLI::success('Transter self-test: parser, URL segura y metadatos canónicos aprobados. No se llamó a la API y no se creó ningún pedido.');
+    });
+    WP_CLI::add_command('horizon-fit transter historical', static function ($args, $assoc_args) {
+        $limit = max(1, min(100, absint($assoc_args['limit'] ?? 20)));
+        $dry_run = ! isset($assoc_args['confirm']) || 'yes' !== strtolower((string) $assoc_args['confirm']);
+        $orders = function_exists('wc_get_orders') ? wc_get_orders(array(
+            'limit' => $limit,
+            'orderby' => 'date',
+            'order' => 'DESC',
+            'return' => 'objects',
+            'meta_query' => array(
+                'relation' => 'OR',
+                array('key' => HF_TRANSTER_SENT_AT_META, 'compare' => 'EXISTS'),
+                array('key' => '_hf_transter_sent_at', 'compare' => 'EXISTS'),
+            ),
+        )) : array();
+        WP_CLI::line('orders_found=' . count($orders));
+        if ($dry_run) {
+            foreach ($orders as $order) {
+                WP_CLI::line('dry_run_order=' . $order->get_id());
+            }
+            WP_CLI::success('Dry-run completado. Para consultar API use --confirm=yes; no se enviarán notificaciones durante este comando.');
+            return;
+        }
+        foreach ($orders as $order) {
+            $data = hf_transter_sync_order($order->get_id(), true, false, false);
+            WP_CLI::line(sprintf('order=%d result=%s', $order->get_id(), is_array($data) ? 'synced' : 'error'));
+        }
+        WP_CLI::success('Sincronización histórica controlada completada.');
     });
 }
