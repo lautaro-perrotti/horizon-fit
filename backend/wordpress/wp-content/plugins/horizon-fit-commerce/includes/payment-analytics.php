@@ -26,7 +26,7 @@ function hf_enqueue_overview_payment_charts() {
 		return;
 	}
 
-	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts.js', array(), '20261202-1', true );
+	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts.js', array(), '20261203-1', true );
 	wp_add_inline_script( 'hf-overview-payment-charts', 'window.hfOverviewPaymentCharts = ' . wp_json_encode( array(
 		'ajaxUrl' => admin_url( 'admin-ajax.php' ),
 		'nonce' => wp_create_nonce( 'hf_overview_payment_charts' ),
@@ -35,7 +35,7 @@ function hf_enqueue_overview_payment_charts() {
 		'monthStart' => wp_date( 'Y-m-01', current_time( 'timestamp' ) ),
 		'yearStart' => wp_date( 'Y-01-01', current_time( 'timestamp' ) ),
 	) ) . ';', 'before' );
-	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts.css', array(), '20261202-1' );
+	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts.css', array(), '20261203-1' );
 }
 
 /** Return aggregated real order data; never expose customer or card data. */
@@ -73,6 +73,7 @@ function hf_ajax_overview_payment_charts() {
 			'weekdays' => $aggregate['weekdays'],
 			'months' => $aggregate['months'],
 			'products' => $aggregate['products'],
+			'orders' => hf_payment_analytics_order_summaries( $rows ),
 			'productZeroSales' => hf_payment_analytics_zero_sales_products( $year_rows ),
 			'installments' => $aggregate['installments'],
 			'knownInstallmentOrders' => $aggregate['known_installment_orders'],
@@ -264,6 +265,32 @@ function hf_payment_analytics_brand( $order, $method ) {
 	return '—';
 }
 
+/** Normalize common gateway names so the dashboard stays in Spanish. */
+function hf_payment_analytics_localized_method( $method_title, $method_id ) {
+	$method_match = strtolower( remove_accents( (string) $method_title . ' ' . (string) $method_id ) );
+	if ( preg_match( '/transfer|bacs|bank|banco/', $method_match ) ) {
+		return 'Transferencia bancaria';
+	}
+	if ( preg_match( '/cash|cod|contra entrega|efectivo/', $method_match ) ) {
+		return 'Pago contra entrega';
+	}
+	if ( preg_match( '/credit|debit|card|tarjeta/', $method_match ) ) {
+		return 'Tarjeta';
+	}
+
+	return $method_title ? sanitize_text_field( $method_title ) : ( $method_id ? sanitize_text_field( $method_id ) : 'Otro medio de pago' );
+}
+
+/** Translate the two paid statuses used by this report. */
+function hf_payment_analytics_status_label( $status ) {
+	$labels = array(
+		'processing' => 'Procesando',
+		'completed' => 'Completado',
+	);
+
+	return $labels[ $status ] ?? sanitize_text_field( wc_get_order_status_name( $status ) );
+}
+
 /**
  * Extract the normalized payment information shown in the report.
  *
@@ -280,7 +307,7 @@ function hf_payment_analytics_payment_data( $order ) {
 	} elseif ( false !== strpos( $method_match, 'mercado' ) || false !== strpos( $method_match, 'meli' ) || false !== strpos( $method_match, 'mercadopago' ) ) {
 		$method = 'Mercado Pago';
 	} else {
-		$method = $method_title ? $method_title : ( $method_id ? $method_id : 'Otro' );
+		$method = hf_payment_analytics_localized_method( $method_title, $method_id );
 	}
 
 	$payway_data = hf_payment_analytics_get_meta( $order, '_payway_payment_data' );
@@ -356,7 +383,7 @@ function hf_payment_analytics_rows( $from, $to ) {
 			'number'       => $order->get_order_number(),
 			'date'         => $date ? $date->date_i18n( 'Y-m-d H:i' ) : '',
 			'display_date' => $date ? wp_date( 'd/m/Y H:i', $date->getTimestamp() ) : '—',
-			'status'       => wc_get_order_status_name( $order->get_status() ),
+			'status'       => hf_payment_analytics_status_label( $order->get_status() ),
 			'edit_url'     => function_exists( 'wc_get_edit_order_url' ) ? wc_get_edit_order_url( $order->get_id() ) : admin_url( 'post.php?post=' . $order->get_id() . '&action=edit' ),
 			'method'       => $data['method'],
 			'method_id'    => $data['method_id'],
@@ -510,6 +537,25 @@ function hf_payment_analytics_filter_rows( $rows, $from, $to ) {
 				return $date >= $from && $date <= $to;
 			}
 		)
+	);
+}
+
+/** Return a safe, compact order list for the Overview table. */
+function hf_payment_analytics_order_summaries( $rows ) {
+	return array_map(
+		static function ( $row ) {
+			return array(
+				'number'       => $row['number'],
+				'display_date' => $row['display_date'],
+				'method'       => $row['method'],
+				'installments' => $row['installments'],
+				'total'        => $row['total'],
+				'units'        => $row['units'],
+				'status'       => $row['status'],
+				'edit_url'     => $row['edit_url'],
+			);
+		},
+		array_slice( $rows, 0, 50 )
 	);
 }
 

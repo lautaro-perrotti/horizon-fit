@@ -153,6 +153,64 @@
     return card;
   }
 
+  function paymentOrdersCard(methods) {
+    const card = panel('Pedidos por medio de pago', 'Cantidad de pedidos aprobados por cada medio en el período seleccionado.');
+    card.append(horizontalBars(methods, 'orders', (amount) => number.format(amount), {
+      color: '#e38b26',
+      empty: 'No hay pedidos en este período.',
+      detail: (method) => `${money.format(value(method, 'amount'))} facturados · ${number.format(value(method, 'units'))} unidades`,
+    }));
+    return card;
+  }
+
+  function installmentSalesCard(plans) {
+    const card = panel('Facturación por cantidad de cuotas', 'Importe facturado y pedidos aprobados según el plan utilizado.');
+    card.append(horizontalBars(plans, 'amount', (amount) => money.format(amount), {
+      color: '#65758b',
+      empty: 'No hay datos de cuotas en este período.',
+      detail: (plan) => `${number.format(value(plan, 'orders'))} ${value(plan, 'orders') === 1 ? 'pedido' : 'pedidos'}`,
+    }));
+    return card;
+  }
+
+  function weekdayCard(weekdays) {
+    const card = panel('Pedidos por día de la semana', 'Cantidad de pedidos aprobados según el día de creación.');
+    card.append(horizontalBars(weekdays, 'orders', (amount) => number.format(amount), {
+      color: '#cf5576',
+      empty: 'No hay pedidos en este período.',
+      detail: (day) => `${money.format(value(day, 'amount'))} facturados · ${number.format(value(day, 'units'))} unidades`,
+    }));
+    return card;
+  }
+
+  function ordersTable(orders) {
+    const card = panel('Pedidos aprobados', 'Detalle operativo del período seleccionado. Se muestran hasta 50 pedidos más recientes.', 'hf-overview-chart-card--wide');
+    if (!orders || !orders.length) {
+      card.append(empty('No hay pedidos aprobados en este período.'));
+      return card;
+    }
+
+    const table = el('table', 'hf-overview-table hf-overview-orders-table');
+    const head = el('thead');
+    const headRow = el('tr');
+    ['Pedido', 'Fecha', 'Medio de pago', 'Cuotas', 'Unidades', 'Total', 'Estado'].forEach((label) => headRow.append(el('th', '', label)));
+    head.append(headRow);
+    const body = el('tbody');
+    orders.forEach((order) => {
+      const row = el('tr');
+      const orderCell = el('td');
+      const orderLink = el('a', '', `#${order.number}`);
+      orderLink.href = order.edit_url || '#';
+      orderCell.append(orderLink);
+      const installments = value(order, 'installments') ? `${number.format(value(order, 'installments'))} cuotas` : 'Sin dato';
+      row.append(orderCell, el('td', '', order.display_date || '—'), el('td', '', order.method || 'Otro medio de pago'), el('td', '', installments), el('td', '', number.format(value(order, 'units'))), el('td', '', money.format(value(order, 'total'))), el('td', '', order.status || '—'));
+      body.append(row);
+    });
+    table.append(head, body);
+    card.append(table);
+    return card;
+  }
+
   function render(host, data) {
     const metrics = data.metrics || {};
     const financial = data.financialCosts || {};
@@ -172,9 +230,13 @@
     content.append(
       monthlyChart(data.monthly, metrics.yearLabel || data.year || ''),
       paymentMethodsCard(data.methods),
+      paymentOrdersCard(data.methods),
+      installmentSalesCard(data.plans),
+      weekdayCard(data.weekdays),
       financialCostsCard(financial),
       productChart(data.products || []),
-      zeroSalesCard(data.productZeroSales || [], metrics.yearLabel || data.year || '')
+      zeroSalesCard(data.productZeroSales || [], metrics.yearLabel || data.year || ''),
+      ordersTable(data.orders || [])
     );
     host.querySelector('.hf-overview-dashboard-body').replaceChildren(metricGrid, content);
   }
@@ -209,7 +271,6 @@
     const root = document.querySelector('.woocommerce-layout__main');
     if (!root) return;
     const heading = [...root.querySelectorAll('h1, h2, h3')].find((item) => /^(charts|gráficos)$/i.test(item.textContent.trim()));
-    if (!heading) return;
 
     const host = el('section', 'hf-overview-payment-charts');
     host.id = 'hf-overview-payment-charts';
@@ -235,7 +296,7 @@
     header.append(controls);
     host.append(header, el('div', 'hf-overview-dashboard-body'));
 
-    const section = heading.closest('section') || heading.parentElement;
+    const section = heading ? heading.closest('section') || heading.parentElement : null;
     if (section && section.parentElement) section.parentElement.insertBefore(host, section);
     else root.prepend(host);
     load(host);
