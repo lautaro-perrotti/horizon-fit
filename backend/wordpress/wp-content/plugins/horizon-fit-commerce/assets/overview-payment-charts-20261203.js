@@ -59,7 +59,7 @@
   }
 
   function monthlyChart(months, year) {
-    const card = panel('Facturación mensual', `Facturación aprobada por mes · ${year}`, 'hf-overview-chart-card--wide');
+    const card = panel('Facturación mensual', `Facturación aprobada por mes · ${year}`, 'hf-overview-chart-card--monthly');
     const values = months || [];
     const max = Math.max(...values.map((month) => value(month, 'amount')), 1);
     const chart = el('div', 'hf-overview-month-bars');
@@ -81,7 +81,7 @@
   }
 
   function monthlySalesChart(months, year) {
-    const card = panel('Cantidad de ventas mensual', `Pedidos aprobados por mes · ${year}`, 'hf-overview-chart-card--wide');
+    const card = panel('Cantidad de ventas mensual', `Pedidos aprobados por mes · ${year}`, 'hf-overview-chart-card--monthly');
     const values = months || [];
     const max = Math.max(...values.map((month) => value(month, 'orders')), 1);
     const chart = el('div', 'hf-overview-month-bars');
