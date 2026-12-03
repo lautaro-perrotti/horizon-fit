@@ -80,6 +80,29 @@
     return card;
   }
 
+  function monthlySalesChart(months, year) {
+    const card = panel('Cantidad de ventas mensual', `Pedidos aprobados por mes · ${year}`, 'hf-overview-chart-card--wide');
+    const values = months || [];
+    const max = Math.max(...values.map((month) => value(month, 'orders')), 1);
+    const chart = el('div', 'hf-overview-month-bars');
+
+    values.forEach((month) => {
+      const column = el('div', 'hf-overview-month-column');
+      const barArea = el('div', 'hf-overview-month-bar-area');
+      const bar = el('i', 'hf-overview-month-bar');
+      const orders = value(month, 'orders');
+      bar.style.height = `${orders ? Math.max(5, orders / max * 100) : 2}%`;
+      bar.title = `${month.label}: ${number.format(orders)} ${orders === 1 ? 'venta' : 'ventas'}`;
+      bar.setAttribute('aria-label', `${month.label}: ${number.format(orders)} ${orders === 1 ? 'venta' : 'ventas'}`);
+      bar.style.background = '#07977d';
+      barArea.append(bar);
+      column.append(barArea, el('strong', 'hf-overview-month-amount', orders ? number.format(orders) : '—'), el('span', 'hf-overview-month-label', month.label.slice(0, 3)));
+      chart.append(column);
+    });
+    card.append(chart);
+    return card;
+  }
+
   function productChart(products) {
     const card = panel('Unidades vendidas por producto', 'Ordenado de mayor a menor. Elegí ver el top 10 o todo el catálogo.', 'hf-overview-chart-card--wide');
     const header = el('div', 'hf-overview-chart-toolbar');
@@ -229,6 +252,7 @@
     const content = el('div', 'hf-overview-dashboard-grid');
     content.append(
       monthlyChart(data.monthly, metrics.yearLabel || data.year || ''),
+      monthlySalesChart(data.monthly, metrics.yearLabel || data.year || ''),
       paymentMethodsCard(data.methods),
       paymentOrdersCard(data.methods),
       installmentSalesCard(data.plans),
