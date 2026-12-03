@@ -26,7 +26,7 @@ function hf_enqueue_overview_payment_charts() {
 		return;
 	}
 
-	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts.js', array(), '20261203-1', true );
+	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts.js', array(), '20261203-2', true );
 	wp_add_inline_script( 'hf-overview-payment-charts', 'window.hfOverviewPaymentCharts = ' . wp_json_encode( array(
 		'ajaxUrl' => admin_url( 'admin-ajax.php' ),
 		'nonce' => wp_create_nonce( 'hf_overview_payment_charts' ),
@@ -35,7 +35,7 @@ function hf_enqueue_overview_payment_charts() {
 		'monthStart' => wp_date( 'Y-m-01', current_time( 'timestamp' ) ),
 		'yearStart' => wp_date( 'Y-01-01', current_time( 'timestamp' ) ),
 	) ) . ';', 'before' );
-	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts.css', array(), '20261203-1' );
+	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts.css', array(), '20261203-2' );
 }
 
 /** Return aggregated real order data; never expose customer or card data. */

@@ -270,8 +270,6 @@
 
     const root = document.querySelector('.woocommerce-layout__main');
     if (!root) return;
-    const heading = [...root.querySelectorAll('h1, h2, h3')].find((item) => /^(charts|gráficos)$/i.test(item.textContent.trim()));
-
     const host = el('section', 'hf-overview-payment-charts');
     host.id = 'hf-overview-payment-charts';
     const header = el('div', 'hf-overview-payment-header');
@@ -296,9 +294,8 @@
     header.append(controls);
     host.append(header, el('div', 'hf-overview-dashboard-body'));
 
-    const section = heading ? heading.closest('section') || heading.parentElement : null;
-    if (section && section.parentElement) section.parentElement.insertBefore(host, section);
-    else root.prepend(host);
+    // El tablero general debe ser el primer bloque visible del Overview.
+    root.prepend(host);
     load(host);
   }
 
