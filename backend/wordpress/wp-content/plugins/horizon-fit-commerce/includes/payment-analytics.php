@@ -100,35 +100,47 @@ function hf_ajax_overview_payment_charts() {
 }
 
 /**
- * Add the report below the WooCommerce Analytics menu.
+ * Add discoverable entries below the WooCommerce menu.
  */
 function hf_register_payment_analytics_page() {
 	if ( ! function_exists( 'wc_get_orders' ) || ! current_user_can( 'manage_woocommerce' ) ) {
 		return;
 	}
 
-	// WooCommerce Analytics is registered as wc-admin&path=/analytics/overview.
-	$hook = add_submenu_page(
-		'wc-admin&path=/analytics/overview',
+	add_submenu_page(
+		'woocommerce',
+		'Medios y pagos',
+		'Medios y pagos',
+		'manage_woocommerce',
+		'hf-payment-dashboard',
+		'hf_redirect_to_payment_dashboard'
+	);
+
+	add_submenu_page(
+		'woocommerce',
 		'Medios y cuotas',
 		'Medios y cuotas',
 		'manage_woocommerce',
 		'hf-payment-analytics',
 		'hf_render_payment_analytics_page'
 	);
+}
 
-	// Keep a discoverable fallback if a WooCommerce version does not expose the
-	// Analytics parent as a regular WordPress menu yet.
-	if ( ! $hook ) {
-		add_submenu_page(
-			'woocommerce',
-			'Medios y cuotas',
-			'Medios y cuotas',
-			'manage_woocommerce',
-			'hf-payment-analytics',
-			'hf_render_payment_analytics_page'
-		);
+/** Open the full dashboard from the visible WooCommerce submenu. */
+function hf_redirect_to_payment_dashboard() {
+	if ( ! current_user_can( 'manage_woocommerce' ) ) {
+		wp_die( esc_html__( 'No tenés permisos para ver este tablero.', 'horizon-fit-commerce' ) );
 	}
+
+	$url = add_query_arg(
+		array(
+			'page' => 'wc-admin',
+			'path' => '/analytics/overview',
+		),
+		admin_url( 'admin.php' )
+	);
+	wp_safe_redirect( $url );
+	exit;
 }
 
 /**
