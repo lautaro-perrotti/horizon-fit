@@ -132,20 +132,20 @@
     return card;
   }
 
-  function zeroSalesCard(products, year) {
-    const card = panel('Productos sin unidades vendidas', `Productos publicados con 0 unidades en ${year}`, 'hf-overview-chart-card--zero-sales');
+  function zeroStockCard(products) {
+    const card = panel('Productos sin stock', 'Productos publicados con stock 0 para reponer', 'hf-overview-chart-card--zero-sales');
     if (!products || !products.length) {
-      card.append(empty('Todos los productos tuvieron al menos una unidad vendida.'));
+      card.append(empty('No hay productos con stock 0 para reponer.'));
       return card;
     }
-    card.append(el('p', 'hf-overview-zero-sales-count', `${number.format(products.length)} ${products.length === 1 ? 'producto' : 'productos'} sin ventas`));
+    card.append(el('p', 'hf-overview-zero-sales-count', `${number.format(products.length)} ${products.length === 1 ? 'producto' : 'productos'} para reponer`));
     const list = el('ul', 'hf-overview-zero-sales-list');
     products.forEach((product) => {
       const item = el('li');
       const name = product.edit_url ? el('a', '', product.name) : el('span', '', product.name);
       if (product.edit_url) name.href = product.edit_url;
       item.append(name);
-      if (product.sku) item.append(el('small', '', `SKU ${product.sku}`));
+      item.append(el('small', '', product.sku ? `SKU ${product.sku} · Stock 0` : 'Stock 0'));
       list.append(item);
     });
     card.append(list);
@@ -258,7 +258,7 @@
       installmentSalesCard(data.plans),
       financialCostsCard(financial),
       productChart(data.products || []),
-      zeroSalesCard(data.productZeroSales || [], metrics.yearLabel || data.year || ''),
+      zeroStockCard(data.productZeroStock || []),
       ordersTable(data.orders || [])
     );
     host.querySelector('.hf-overview-dashboard-body').replaceChildren(metricGrid, content);

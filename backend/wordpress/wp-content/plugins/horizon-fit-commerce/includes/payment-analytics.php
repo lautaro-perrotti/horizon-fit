@@ -26,7 +26,7 @@ function hf_enqueue_overview_payment_charts() {
 		return;
 	}
 
-	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.js', array(), '20261203-7', true );
+	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.js', array(), '20261203-8', true );
 	wp_add_inline_script( 'hf-overview-payment-charts', 'window.hfOverviewPaymentCharts = ' . wp_json_encode( array(
 		'ajaxUrl' => admin_url( 'admin-ajax.php' ),
 		'nonce' => wp_create_nonce( 'hf_overview_payment_charts' ),
@@ -35,7 +35,7 @@ function hf_enqueue_overview_payment_charts() {
 		'monthStart' => wp_date( 'Y-m-01', current_time( 'timestamp' ) ),
 		'yearStart' => wp_date( 'Y-01-01', current_time( 'timestamp' ) ),
 	) ) . ';', 'before' );
-	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.css', array(), '20261203-7' );
+	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.css', array(), '20261203-8' );
 }
 
 /** Return aggregated real order data; never expose customer or card data. */
@@ -74,7 +74,7 @@ function hf_ajax_overview_payment_charts() {
 			'months' => $aggregate['months'],
 			'products' => $aggregate['products'],
 			'orders' => hf_payment_analytics_order_summaries( $rows ),
-			'productZeroSales' => hf_payment_analytics_zero_sales_products( $year_rows ),
+			'productZeroStock' => hf_payment_analytics_zero_stock_products(),
 			'installments' => $aggregate['installments'],
 			'knownInstallmentOrders' => $aggregate['known_installment_orders'],
 			'financialCosts' => $financial,
@@ -753,6 +753,52 @@ function hf_payment_analytics_low_stock() {
 		}
 	);
 	return $low_stock;
+}
+
+/** Return published products or variations whose current stock is zero. */
+function hf_payment_analytics_zero_stock_products() {
+	if ( ! function_exists( 'wc_get_products' ) ) {
+		return array();
+	}
+
+	$zero_stock = array();
+	$products   = wc_get_products(
+		array(
+			'limit'   => -1,
+			'status'  => 'publish',
+			'type'    => array( 'simple', 'variation' ),
+			'orderby' => 'title',
+			'order'   => 'ASC',
+			'return'  => 'objects',
+		)
+	);
+
+	foreach ( $products as $product ) {
+		$quantity     = $product->get_stock_quantity();
+		$stock_status = $product->get_stock_status();
+		$is_zero      = ( null !== $quantity && (float) $quantity <= 0 ) || 'outofstock' === $stock_status;
+		if ( ! $is_zero ) {
+			continue;
+		}
+
+		$name = $product->get_name();
+		if ( $product->is_type( 'variation' ) && $product->get_parent_id() ) {
+			$parent = wc_get_product( $product->get_parent_id() );
+			if ( $parent ) {
+				$name = $parent->get_name() . ' — ' . $name;
+			}
+		}
+
+		$zero_stock[] = array(
+			'id'       => (int) $product->get_id(),
+			'name'     => sanitize_text_field( $name ),
+			'sku'      => sanitize_text_field( (string) $product->get_sku() ),
+			'quantity' => 0,
+			'edit_url' => function_exists( 'get_edit_post_link' ) ? get_edit_post_link( $product->get_id(), 'raw' ) : admin_url( 'post.php?post=' . $product->get_id() . '&action=edit' ),
+		);
+	}
+
+	return $zero_stock;
 }
 
 /**
