@@ -104,7 +104,7 @@
   }
 
   function productChart(products) {
-    const card = panel('Unidades vendidas por producto', 'Ordenado de mayor a menor. Elegí ver el top 10 o todo el catálogo.', 'hf-overview-chart-card--wide');
+    const card = panel('Unidades vendidas por producto', 'Ordenado de mayor a menor. Elegí ver el top 10 o todo el catálogo.', 'hf-overview-chart-card--catalog');
     const header = el('div', 'hf-overview-chart-toolbar');
     const label = el('label', 'hf-overview-select-label', 'Mostrar');
     const select = el('select', 'hf-overview-product-range');
@@ -129,6 +129,16 @@
     select.addEventListener('change', render);
     card.append(content);
     render();
+    return card;
+  }
+
+  function categoryChart(categories) {
+    const card = panel('Unidades vendidas por categoría', 'Tops, Shorts, Calzas, Camperas y Faldas en el período seleccionado.', 'hf-overview-chart-card--catalog');
+    card.append(horizontalBars(categories, 'units', (amount) => number.format(amount), {
+      color: '#7b3fb2',
+      empty: 'No hay unidades vendidas por categoría en este período.',
+      detail: (category) => `${number.format(value(category, 'orders'))} ${value(category, 'orders') === 1 ? 'pedido' : 'pedidos'} · ${money.format(value(category, 'revenue'))}`,
+    }));
     return card;
   }
 
@@ -258,6 +268,7 @@
       installmentSalesCard(data.plans),
       financialCostsCard(financial),
       productChart(data.products || []),
+      categoryChart(data.categories || []),
       zeroStockCard(data.productZeroStock || []),
       ordersTable(data.orders || [])
     );

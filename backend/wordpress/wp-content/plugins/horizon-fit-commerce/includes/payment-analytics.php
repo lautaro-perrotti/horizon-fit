@@ -26,7 +26,7 @@ function hf_enqueue_overview_payment_charts() {
 		return;
 	}
 
-	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.js', array(), '20261203-8', true );
+	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.js', array(), '20261203-9', true );
 	wp_add_inline_script( 'hf-overview-payment-charts', 'window.hfOverviewPaymentCharts = ' . wp_json_encode( array(
 		'ajaxUrl' => admin_url( 'admin-ajax.php' ),
 		'nonce' => wp_create_nonce( 'hf_overview_payment_charts' ),
@@ -35,7 +35,7 @@ function hf_enqueue_overview_payment_charts() {
 		'monthStart' => wp_date( 'Y-m-01', current_time( 'timestamp' ) ),
 		'yearStart' => wp_date( 'Y-01-01', current_time( 'timestamp' ) ),
 	) ) . ';', 'before' );
-	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.css', array(), '20261203-8' );
+	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.css', array(), '20261203-9' );
 }
 
 /** Return aggregated real order data; never expose customer or card data. */
@@ -402,6 +402,55 @@ function hf_payment_analytics_rows( $from, $to ) {
 }
 
 /**
+ * Return the requested catalog category for an order line.
+ * Faldas are explicitly separated because the current catalog taxonomy groups
+ * some of them under Shorts.
+ *
+ * @param array $item Normalized order item.
+ * @return string
+ */
+function hf_payment_analytics_item_category( $item ) {
+	$name = isset( $item['name'] ) ? (string) $item['name'] : '';
+	if ( preg_match( '/^falda\b/i', $name ) ) {
+		return 'Faldas';
+	}
+
+	$product_id = isset( $item['id'] ) ? absint( $item['id'] ) : 0;
+	if ( ! $product_id || ! function_exists( 'wc_get_product' ) ) {
+		return '';
+	}
+
+	$product = wc_get_product( $product_id );
+	if ( $product && $product->is_type( 'variation' ) && $product->get_parent_id() ) {
+		$product = wc_get_product( $product->get_parent_id() );
+	}
+	if ( ! $product ) {
+		return '';
+	}
+
+	$terms = get_the_terms( $product->get_id(), 'product_cat' );
+	if ( is_wp_error( $terms ) || ! $terms ) {
+		return '';
+	}
+
+	$labels = array(
+		'tops'     => 'Tops',
+		'shorts'   => 'Shorts',
+		'calzas'   => 'Calzas',
+		'camperas' => 'Camperas',
+		'faldas'   => 'Faldas',
+	);
+	foreach ( $terms as $term ) {
+		$slug = sanitize_title( $term->slug );
+		if ( isset( $labels[ $slug ] ) ) {
+			return $labels[ $slug ];
+		}
+	}
+
+	return '';
+}
+
+/**
  * Aggregate order rows for the overview and the detailed report.
  *
  * The report intentionally keeps orders and units separate: one order can
@@ -420,6 +469,13 @@ function hf_payment_analytics_aggregate( $rows ) {
 	$plans = array();
 	$months = array();
 	$products = array();
+	$categories = array(
+		'Tops'     => array( 'label' => 'Tops', 'units' => 0, 'orders' => 0, 'revenue' => 0 ),
+		'Shorts'   => array( 'label' => 'Shorts', 'units' => 0, 'orders' => 0, 'revenue' => 0 ),
+		'Calzas'   => array( 'label' => 'Calzas', 'units' => 0, 'orders' => 0, 'revenue' => 0 ),
+		'Camperas' => array( 'label' => 'Camperas', 'units' => 0, 'orders' => 0, 'revenue' => 0 ),
+		'Faldas'   => array( 'label' => 'Faldas', 'units' => 0, 'orders' => 0, 'revenue' => 0 ),
+	);
 	$installments = array();
 	$known_installment_orders = 0;
 	$known_installment_units = 0;
@@ -470,6 +526,7 @@ function hf_payment_analytics_aggregate( $rows ) {
 		}
 
 		$seen_products = array();
+		$seen_categories = array();
 		foreach ( $row['items'] as $item ) {
 			$product_key = $item['id'] ? (string) $item['id'] : md5( $item['name'] );
 			if ( ! isset( $products[ $product_key ] ) ) {
@@ -480,6 +537,16 @@ function hf_payment_analytics_aggregate( $rows ) {
 			if ( ! isset( $seen_products[ $product_key ] ) ) {
 				$products[ $product_key ]['orders']++;
 				$seen_products[ $product_key ] = true;
+			}
+
+			$category = hf_payment_analytics_item_category( $item );
+			if ( $category && isset( $categories[ $category ] ) ) {
+				$categories[ $category ]['units']   += $item['quantity'];
+				$categories[ $category ]['revenue'] += $item['revenue'];
+				if ( ! isset( $seen_categories[ $category ] ) ) {
+					$categories[ $category ]['orders']++;
+					$seen_categories[ $category ] = true;
+				}
 			}
 		}
 	}
@@ -501,11 +568,13 @@ function hf_payment_analytics_aggregate( $rows ) {
 	$plans = array_values( $plans );
 	$months = array_values( $months );
 	$products = array_values( $products );
+	$categories = array_values( $categories );
 	$installments = array_values( $installments );
 	usort( $methods, $amount_sort );
 	usort( $plans, $amount_sort );
 	usort( $months, function ( $a, $b ) { return strcmp( $a['key'], $b['key'] ); } );
 	usort( $products, $unit_sort );
+	usort( $categories, $unit_sort );
 	usort( $installments, function ( $a, $b ) { return $a['key'] <=> $b['key']; } );
 
 	return array(
@@ -514,6 +583,7 @@ function hf_payment_analytics_aggregate( $rows ) {
 		'weekdays' => array_values( $weekdays ),
 		'months' => $months,
 		'products' => $products,
+		'categories' => $categories,
 		'installments' => $installments,
 		'known_installment_orders' => $known_installment_orders,
 		'known_installment_units' => $known_installment_units,
