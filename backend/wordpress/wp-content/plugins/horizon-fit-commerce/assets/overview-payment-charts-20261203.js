@@ -177,7 +177,7 @@
   }
 
   function paymentOrdersCard(methods) {
-    const card = panel('Pedidos por medio de pago', 'Cantidad de pedidos aprobados por cada medio en el período seleccionado.');
+    const card = panel('Cantidad de ventas por medio de pago', 'Cantidad de ventas aprobadas por cada medio en el período seleccionado.');
     card.append(horizontalBars(methods, 'orders', (amount) => number.format(amount), {
       color: '#e38b26',
       empty: 'No hay pedidos en este período.',
@@ -253,10 +253,9 @@
     content.append(
       monthlyChart(data.monthly, metrics.yearLabel || data.year || ''),
       monthlySalesChart(data.monthly, metrics.yearLabel || data.year || ''),
-      paymentMethodsCard(data.methods),
       paymentOrdersCard(data.methods),
+      paymentMethodsCard(data.methods),
       installmentSalesCard(data.plans),
-      weekdayCard(data.weekdays),
       financialCostsCard(financial),
       productChart(data.products || []),
       zeroSalesCard(data.productZeroSales || [], metrics.yearLabel || data.year || ''),
