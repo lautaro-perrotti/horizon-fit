@@ -285,6 +285,7 @@
 
   function mount() {
     const onOverview = new URLSearchParams(location.search).get('path')?.startsWith('/analytics/overview');
+    document.body.classList.toggle('hf-overview-custom-active', Boolean(onOverview));
     const existing = document.querySelector('#hf-overview-payment-charts');
     if (!onOverview) {
       if (existing) existing.remove();
