@@ -143,7 +143,7 @@
   }
 
   function zeroStockCard(products) {
-    const card = panel('Productos sin stock', 'Productos publicados con stock 0 para reponer', 'hf-overview-chart-card--zero-sales');
+    const card = panel('Productos sin stock', 'Productos sin stock disponible en ninguna variante', 'hf-overview-chart-card--zero-sales');
     if (!products || !products.length) {
       card.append(empty('No hay productos con stock 0 para reponer.'));
       return card;

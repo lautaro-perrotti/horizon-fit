@@ -26,7 +26,7 @@ function hf_enqueue_overview_payment_charts() {
 		return;
 	}
 
-	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.js', array(), '20261203-9', true );
+	wp_enqueue_script( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.js', array(), '20261203-10', true );
 	wp_add_inline_script( 'hf-overview-payment-charts', 'window.hfOverviewPaymentCharts = ' . wp_json_encode( array(
 		'ajaxUrl' => admin_url( 'admin-ajax.php' ),
 		'nonce' => wp_create_nonce( 'hf_overview_payment_charts' ),
@@ -35,7 +35,7 @@ function hf_enqueue_overview_payment_charts() {
 		'monthStart' => wp_date( 'Y-m-01', current_time( 'timestamp' ) ),
 		'yearStart' => wp_date( 'Y-01-01', current_time( 'timestamp' ) ),
 	) ) . ';', 'before' );
-	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.css', array(), '20261203-9' );
+	wp_enqueue_style( 'hf-overview-payment-charts', HF_COMMERCE_URL . 'assets/overview-payment-charts-20261203.css', array(), '20261203-10' );
 }
 
 /** Return aggregated real order data; never expose customer or card data. */
@@ -825,7 +825,7 @@ function hf_payment_analytics_low_stock() {
 	return $low_stock;
 }
 
-/** Return published products or variations whose current stock is zero. */
+/** Return products whose complete catalog has no available stock. */
 function hf_payment_analytics_zero_stock_products() {
 	if ( ! function_exists( 'wc_get_products' ) ) {
 		return array();
@@ -836,7 +836,7 @@ function hf_payment_analytics_zero_stock_products() {
 		array(
 			'limit'   => -1,
 			'status'  => 'publish',
-			'type'    => array( 'simple', 'variation' ),
+			'type'    => array( 'simple', 'variable' ),
 			'orderby' => 'title',
 			'order'   => 'ASC',
 			'return'  => 'objects',
@@ -844,24 +844,33 @@ function hf_payment_analytics_zero_stock_products() {
 	);
 
 	foreach ( $products as $product ) {
-		$quantity     = $product->get_stock_quantity();
-		$stock_status = $product->get_stock_status();
-		$is_zero      = ( null !== $quantity && (float) $quantity <= 0 ) || 'outofstock' === $stock_status;
-		if ( ! $is_zero ) {
-			continue;
+		$has_available_stock = false;
+		if ( $product->is_type( 'variable' ) ) {
+			foreach ( $product->get_children() as $variation_id ) {
+				$variation = wc_get_product( $variation_id );
+				if ( ! $variation ) {
+					continue;
+				}
+				$variation_quantity = $variation->get_stock_quantity();
+				$variation_status   = $variation->get_stock_status();
+				if ( ( null !== $variation_quantity && (float) $variation_quantity > 0 ) || 'instock' === $variation_status ) {
+					$has_available_stock = true;
+					break;
+				}
+			}
+		} else {
+			$quantity     = $product->get_stock_quantity();
+			$stock_status = $product->get_stock_status();
+			$has_available_stock = ( null !== $quantity && (float) $quantity > 0 ) || 'instock' === $stock_status;
 		}
 
-		$name = $product->get_name();
-		if ( $product->is_type( 'variation' ) && $product->get_parent_id() ) {
-			$parent = wc_get_product( $product->get_parent_id() );
-			if ( $parent ) {
-				$name = $parent->get_name() . ' — ' . $name;
-			}
+		if ( $has_available_stock ) {
+			continue;
 		}
 
 		$zero_stock[] = array(
 			'id'       => (int) $product->get_id(),
-			'name'     => sanitize_text_field( $name ),
+			'name'     => sanitize_text_field( $product->get_name() ),
 			'sku'      => sanitize_text_field( (string) $product->get_sku() ),
 			'quantity' => 0,
 			'edit_url' => function_exists( 'get_edit_post_link' ) ? get_edit_post_link( $product->get_id(), 'raw' ) : admin_url( 'post.php?post=' . $product->get_id() . '&action=edit' ),
