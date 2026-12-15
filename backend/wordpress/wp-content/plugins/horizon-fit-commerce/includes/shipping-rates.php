@@ -1,0 +1,316 @@
+<?php
+/**
+ * Tarifas de envío de Horizon Fit.
+ *
+ * El método se registra en la zona "Resto de las ubicaciones" para que el
+ * Store API tenga una tarifa real que recalcular al elegir la provincia.
+ * Legacy amounts include IVA. Transter amounts are net.
+ */
+
+if (! defined('ABSPATH')) {
+    exit;
+}
+
+if (! defined('HF_COMMERCE_FREE_SHIPPING_THRESHOLD')) {
+    define('HF_COMMERCE_FREE_SHIPPING_THRESHOLD', 200000);
+}
+
+function hf_commerce_shipping_cost_for_state($state) {
+    $state = strtoupper(trim((string) $state));
+
+    if ($state === 'C') {
+        return 6655;
+    }
+
+    if ($state === 'B') {
+        return 12200;
+    }
+
+    return 22100;
+}
+
+function hf_commerce_transter_rates_enabled() {
+    return defined('HF_COMMERCE_TRANSTER_RATES_ENABLED') && HF_COMMERCE_TRANSTER_RATES_ENABLED === true;
+}
+
+function hf_commerce_transter_net_rates() {
+    // Importes netos del tramo 2–5 kg. Las zonas GBA son las tarifas
+    // SAME DAY / NEXT DAY del tarifario vigente; las categorías restantes
+    // corresponden al padrón nacional de Transter.
+    return array(
+        'caba' => 5303,
+        'gba_a' => 8477,
+        'gba_b' => 13500,
+        'gba_c' => 14950,
+        'local' => 8894,
+        'regional' => 11874,
+        'nacional_1' => 13018,
+        'nacional_2' => 16305,
+    );
+}
+
+function hf_commerce_transter_required_zone_sets() {
+    // A valid production map must contain either the legacy national
+    // categories or the complete same-day CABA/GBA service. Additional
+    // categories may be present, but a partial map is never activated.
+    return array(
+        array('caba', 'local', 'regional', 'nacional_1', 'nacional_2'),
+        array('caba', 'gba_a', 'gba_b', 'gba_c'),
+    );
+}
+
+function hf_commerce_transter_postcode($province, $postcode) {
+    $postcode = strtoupper(trim($postcode));
+    if (preg_match('/^[1-9][0-9]{3}$/D', $postcode)) {
+        return $postcode;
+    }
+
+    return preg_match('/^[A-Z][1-9][0-9]{3}[A-Z]{3}$/D', $postcode) && $postcode[0] === $province ? $postcode : '';
+}
+
+function hf_commerce_transter_postal_zones() {
+    static $zones = null;
+    static $loaded_signature = null;
+    $file = defined('HF_COMMERCE_TRANSTER_ZONES_FILE') ? HF_COMMERCE_TRANSTER_ZONES_FILE : '';
+    if (! is_string($file) || ! is_file($file) || ! is_readable($file)) {
+        $zones = array();
+        $loaded_signature = 'missing';
+        return $zones;
+    }
+
+    $signature = hash_file('sha256', $file);
+    if ($zones !== null && $loaded_signature === $signature) {
+        return $zones;
+    }
+    $zones = array();
+    $loaded_signature = $signature;
+
+    $rows = json_decode((string) file_get_contents($file), true);
+    if (! is_array($rows) || ! array_is_list($rows)) {
+        return $zones;
+    }
+
+    $index = array();
+    $ambiguous = array();
+    $found_zones = array();
+    $allowed_zones = hf_commerce_transter_net_rates();
+    $provinces = WC()->countries->get_states('AR');
+    foreach ($rows as $row) {
+        $province = $row['province'] ?? null;
+        $postcode = $row['postcode'] ?? null;
+        $zone = $row['zone'] ?? null;
+        $is_caba = $zone === 'caba';
+        $is_gba = in_array($zone, array('gba_a', 'gba_b', 'gba_c'), true);
+        if (! is_string($province) || ! isset($provinces[$province]) || ! is_string($postcode)
+            || ! is_string($zone) || ! isset($allowed_zones[$zone])
+            || ($province === 'C') !== $is_caba || ($is_gba && $province !== 'B')) {
+            return $zones;
+        }
+
+        $postcode = hf_commerce_transter_postcode($province, $postcode);
+        if ($postcode === '') {
+            return $zones;
+        }
+
+        if (isset($ambiguous[$province][$postcode])) {
+            // A previously detected CP4 conflict must not become a usable
+            // fallback through a later duplicate row.
+            continue;
+        }
+        if (isset($index[$province][$postcode]) && $index[$province][$postcode] !== $zone) {
+            // A four-digit CP can cover more than one GBA subzone. Do not
+            // guess: remove its CP4 fallback and require an exact CPA row.
+            $is_cp4 = preg_match('/^[1-9][0-9]{3}$/D', $postcode) === 1;
+            $existing_is_gba = in_array($index[$province][$postcode], array('gba_a', 'gba_b', 'gba_c'), true);
+            if ($is_cp4 && $is_gba && $existing_is_gba) {
+                unset($index[$province][$postcode]);
+                $ambiguous[$province][$postcode] = true;
+                continue;
+            }
+            return $zones;
+        }
+
+        $index[$province][$postcode] = $zone;
+        $found_zones[$zone] = true;
+    }
+
+    foreach (hf_commerce_transter_required_zone_sets() as $required) {
+        $complete = true;
+        foreach ($required as $required_zone) {
+            if (empty($found_zones[$required_zone])) {
+                $complete = false;
+                break;
+            }
+        }
+        if ($complete) {
+            $zones = $index;
+            break;
+        }
+    }
+
+    return $zones;
+}
+
+function hf_commerce_transter_quote($destination) {
+    $country = strtoupper(trim((string) ($destination['country'] ?? '')));
+    $province = strtoupper(trim((string) ($destination['state'] ?? '')));
+    $postcode = hf_commerce_transter_postcode($province, (string) ($destination['postcode'] ?? ''));
+    if ($country !== 'AR' || $postcode === '') {
+        return null;
+    }
+
+    $zones = hf_commerce_transter_postal_zones();
+    if ($zones === array() || ! wc_tax_enabled() || get_option('woocommerce_shipping_tax_class') !== 'transter-shipping') {
+        return null;
+    }
+
+    $cp4 = strlen($postcode) === 4 ? $postcode : substr($postcode, 1, 4);
+    // CABA is selected by the province itself; its CP is still validated by
+    // the normal Argentine postcode parser, but does not need a row for every
+    // one of the city's postal sectors.
+    $zone = $province === 'C'
+        ? 'caba'
+        : ($zones[$province][$postcode] ?? $zones[$province][$cp4] ?? null);
+    if ($zone === null) {
+        return null;
+    }
+
+    $tax_rates = WC_Tax::get_shipping_tax_rates();
+    $cost = hf_commerce_transter_net_rates()[$zone];
+    $taxes = WC_Tax::calc_shipping_tax($cost, $tax_rates);
+    if (array_sum($taxes) <= 0) {
+        return null;
+    }
+
+    return array('cost' => $cost, 'taxes' => $taxes);
+}
+
+function hf_commerce_transter_shipping_packages($packages) {
+    if (hf_commerce_transter_rates_enabled()) {
+        foreach ($packages as &$package) {
+            // WooCommerce includes these effective inputs in its shipping cache key.
+            $package['hf_transter_quote'] = hf_commerce_transter_quote($package['destination'] ?? array());
+        }
+    }
+
+    return $packages;
+}
+add_filter('woocommerce_cart_shipping_packages', 'hf_commerce_transter_shipping_packages', 100);
+
+function hf_commerce_apply_shipping_rate($rates, $package) {
+    $destination = is_array($package['destination'] ?? null) ? $package['destination'] : array();
+    $state = trim((string) ($destination['state'] ?? ''));
+
+    // Sin provincia todavía no mostramos ni sumamos un envío estimado.
+    if ($state === '') {
+        return array();
+    }
+
+    $contents_cost = (float) ($package['contents_cost'] ?? 0);
+    $taxes = array();
+    if (hf_commerce_transter_rates_enabled()) {
+        $quote = array_key_exists('hf_transter_quote', $package)
+            ? $package['hf_transter_quote']
+            : hf_commerce_transter_quote($destination);
+        if ($quote === null) {
+            return array();
+        }
+        $cost = $quote['cost'];
+        $taxes = $quote['taxes'];
+    } else {
+        $cost = hf_commerce_shipping_cost_for_state($state);
+    }
+    if (round(wc_add_number_precision($contents_cost)) >= wc_add_number_precision(HF_COMMERCE_FREE_SHIPPING_THRESHOLD)) {
+        $cost = 0;
+        $taxes = array();
+    }
+    $rate = new WC_Shipping_Rate(
+        'hf_provincial_shipping',
+        $cost === 0
+            ? __('Envío gratis', 'horizon-fit-commerce')
+            : __('Envío a domicilio', 'horizon-fit-commerce'),
+        $cost,
+        $taxes,
+        'hf_provincial_shipping'
+    );
+
+    return array($rate->get_id() => $rate);
+}
+add_filter('woocommerce_package_rates', 'hf_commerce_apply_shipping_rate', 100, 2);
+
+function hf_commerce_register_shipping_checkout_data() {
+    if (! function_exists('woocommerce_store_api_register_endpoint_data')) {
+        return;
+    }
+
+    if (hf_commerce_transter_rates_enabled()) {
+        woocommerce_store_api_register_endpoint_data(array(
+            'endpoint' => 'cart',
+            'namespace' => 'horizon-fit-shipping',
+            'data_callback' => static function () { return array('enabled' => true); },
+            'schema_callback' => static function () { return array('enabled' => array('type' => 'boolean', 'readonly' => true)); },
+            'schema_type' => ARRAY_A,
+        ));
+    }
+    woocommerce_store_api_register_endpoint_data(array(
+        'endpoint' => 'checkout',
+        'namespace' => 'horizon-fit-shipping',
+        'schema_callback' => static function () {
+            return array(
+                'confirmed_total' => array('type' => 'string', 'pattern' => '^[0-9]+$'),
+                'confirmed_shipping' => array('type' => 'string', 'pattern' => '^[0-9]+$'),
+            );
+        },
+        'schema_type' => ARRAY_A,
+    ));
+}
+add_action('woocommerce_blocks_loaded', 'hf_commerce_register_shipping_checkout_data');
+
+function hf_commerce_verify_checkout_shipping_total($order, $request) {
+    if ($request->get_method() !== 'POST' || ! WC()->cart->needs_shipping()) {
+        return;
+    }
+    $confirmation = $request['extensions']['horizon-fit-shipping'] ?? null;
+    if (! hf_commerce_transter_rates_enabled() && $confirmation === null) {
+        return;
+    }
+
+    $total = (string) round(wc_add_number_precision((float) $order->get_total()));
+    $shipping = (string) (round(wc_add_number_precision((float) $order->get_shipping_total()))
+        + round(wc_add_number_precision((float) $order->get_shipping_tax())));
+    if (! $order->get_items('shipping') || ($confirmation['confirmed_total'] ?? '') !== $total
+        || ($confirmation['confirmed_shipping'] ?? '') !== $shipping) {
+        throw new Automattic\WooCommerce\StoreApi\Exceptions\RouteException(
+            'hf_checkout_shipping_changed',
+            __('El total cambió. Revisá el importe actualizado antes de pagar.', 'horizon-fit-commerce'),
+            409
+        );
+    }
+}
+add_action('woocommerce_store_api_checkout_update_order_from_request', 'hf_commerce_verify_checkout_shipping_total', 10, 2);
+
+function hf_commerce_ensure_provincial_shipping_method() {
+    if (! class_exists('WC_Shipping_Zones')) {
+        return;
+    }
+
+    global $wpdb;
+    $method_instance = $wpdb->get_var($wpdb->prepare(
+        "SELECT instance_id FROM {$wpdb->prefix}woocommerce_shipping_zone_methods WHERE zone_id = 0 AND method_id = %s LIMIT 1",
+        'flat_rate'
+    ));
+    if ($method_instance) {
+        return;
+    }
+
+    $zone = WC_Shipping_Zones::get_zone(0);
+    if (! $zone) {
+        return;
+    }
+
+    // Flat rate sólo aporta la instancia base; el filtro anterior reemplaza
+    // su importe por la tarifa provincial de Horizon Fit.
+    $zone->add_shipping_method('flat_rate');
+}
+add_action('woocommerce_init', 'hf_commerce_ensure_provincial_shipping_method', 30);
+
