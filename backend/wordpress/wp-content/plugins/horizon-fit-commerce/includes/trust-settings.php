@@ -23,7 +23,7 @@ function hf_trust_defaults() {
             ],
             [
                 'title' => 'CAMBIOS Y DEVOLUCIONES',
-                'descriptionHtml' => '¿Dudas sobre tu elección? Tenés hasta 6 meses para cambiar tu compra y hasta 15 días para solicitar una devolución.',
+                'descriptionHtml' => '¿Necesitás hacer tu devolución? Tenés hasta 30 días corridos para realizarla. Comunicate con nosotros.',
             ],
             [
                 'title' => '3 Y 6 CUOTAS SIN INTERÉS',
@@ -155,7 +155,10 @@ function hf_trust_get_settings() {
     if (isset($pdp_items[0]) && stripos((string) ($pdp_items[0]['descriptionHtml'] ?? ''), '$150.000') !== false) {
         $pdp_items[0] = $defaults['pdpItems'][0];
     }
-    if (isset($pdp_items[1]) && stripos((string) ($pdp_items[1]['descriptionHtml'] ?? ''), 'Tenés') === false) {
+    if (isset($pdp_items[1]) && (
+        stripos((string) ($pdp_items[1]['descriptionHtml'] ?? ''), '30 días corridos') === false
+        || stripos((string) ($pdp_items[1]['descriptionHtml'] ?? ''), '15 días') !== false
+    )) {
         $pdp_items[1] = $defaults['pdpItems'][1];
     }
     if (isset($pdp_items[2]) && (stripos((string) ($pdp_items[2]['title'] ?? ''), '$60.000') !== false || stripos((string) ($pdp_items[2]['title'] ?? ''), '$150.000') !== false)) {
