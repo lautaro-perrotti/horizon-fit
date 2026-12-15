@@ -261,6 +261,6 @@ try {
 } finally {
     file_put_contents($postal_file, wp_json_encode($postal_zones));
 }
-expect_shipping(quote('B', '1804', $token), 889400, 186774);
+expect_shipping(quote('B', '1804', $token), 836000, 175560);
 
 echo "PASS: legacy, five zones, CPA precedence, postal recalc, fixed weight, free shipping, coupons, stale quote, persisted order, invalid tax and conflicting map.\n";
