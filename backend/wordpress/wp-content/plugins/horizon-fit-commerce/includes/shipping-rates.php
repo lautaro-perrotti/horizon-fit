@@ -34,18 +34,17 @@ function hf_commerce_transter_rates_enabled() {
 }
 
 function hf_commerce_transter_net_rates() {
-    // Importes netos del tramo 2–5 kg. Las zonas GBA son las tarifas
-    // SAME DAY / NEXT DAY del tarifario vigente; las categorías restantes
-    // corresponden al padrón nacional de Transter.
+    // CABA/GBA usan SAME DAY / NEXT DAY. Las categorías nacionales usan
+    // el tramo 1–2 kg, según el tarifario entregado.
     return array(
         'caba' => 5303,
         'gba_a' => 8477,
         'gba_b' => 13500,
         'gba_c' => 14950,
-        'local' => 8894,
-        'regional' => 11874,
-        'nacional_1' => 13018,
-        'nacional_2' => 16305,
+        'local' => 8360,
+        'regional' => 10667,
+        'nacional_1' => 11167,
+        'nacional_2' => 13136,
     );
 }
 
@@ -97,41 +96,52 @@ function hf_commerce_transter_postal_zones() {
     $provinces = WC()->countries->get_states('AR');
     foreach ($rows as $row) {
         $province = $row['province'] ?? null;
-        $postcode = $row['postcode'] ?? null;
         $zone = $row['zone'] ?? null;
         $is_caba = $zone === 'caba';
         $is_gba = in_array($zone, array('gba_a', 'gba_b', 'gba_c'), true);
-        if (! is_string($province) || ! isset($provinces[$province]) || ! is_string($postcode)
+        $is_global = $province === '*';
+        $postcodes = isset($row['postcodes']) && is_array($row['postcodes'])
+            ? $row['postcodes']
+            : array($row['postcode'] ?? null);
+        if ((! is_string($province) || (! $is_global && ! isset($provinces[$province])))
             || ! is_string($zone) || ! isset($allowed_zones[$zone])
-            || ($province === 'C') !== $is_caba || ($is_gba && $province !== 'B')) {
+            || ($province === 'C') !== $is_caba || ($is_gba && $province !== 'B')
+            || ($is_global && ($is_caba || $is_gba))) {
             return $zones;
         }
 
-        $postcode = hf_commerce_transter_postcode($province, $postcode);
-        if ($postcode === '') {
-            return $zones;
-        }
-
-        if (isset($ambiguous[$province][$postcode])) {
+        foreach ($postcodes as $raw_postcode) {
+            if (! is_string($raw_postcode)) {
+                return $zones;
+            }
+            $postcode = $is_global
+                ? strtoupper(trim($raw_postcode))
+                : hf_commerce_transter_postcode($province, $raw_postcode);
+            if ($postcode === '' || ($is_global && ! preg_match('/^[1-9][0-9]{3}$/D', $postcode))) {
+                return $zones;
+            }
+            $index_province = $is_global ? '*' : $province;
+            if (isset($ambiguous[$index_province][$postcode])) {
             // A previously detected CP4 conflict must not become a usable
             // fallback through a later duplicate row.
-            continue;
-        }
-        if (isset($index[$province][$postcode]) && $index[$province][$postcode] !== $zone) {
-            // A four-digit CP can cover more than one GBA subzone. Do not
-            // guess: remove its CP4 fallback and require an exact CPA row.
-            $is_cp4 = preg_match('/^[1-9][0-9]{3}$/D', $postcode) === 1;
-            $existing_is_gba = in_array($index[$province][$postcode], array('gba_a', 'gba_b', 'gba_c'), true);
-            if ($is_cp4 && $is_gba && $existing_is_gba) {
-                unset($index[$province][$postcode]);
-                $ambiguous[$province][$postcode] = true;
                 continue;
             }
-            return $zones;
-        }
+            if (isset($index[$index_province][$postcode]) && $index[$index_province][$postcode] !== $zone) {
+            // A four-digit CP can cover more than one GBA subzone. Do not
+            // guess: remove its CP4 fallback and require an exact CPA row.
+                $is_cp4 = preg_match('/^[1-9][0-9]{3}$/D', $postcode) === 1;
+                $existing_is_gba = in_array($index[$index_province][$postcode], array('gba_a', 'gba_b', 'gba_c'), true);
+                if ($is_cp4 && $is_gba && $existing_is_gba) {
+                    unset($index[$index_province][$postcode]);
+                    $ambiguous[$index_province][$postcode] = true;
+                    continue;
+                }
+                return $zones;
+            }
 
-        $index[$province][$postcode] = $zone;
-        $found_zones[$zone] = true;
+            $index[$index_province][$postcode] = $zone;
+            $found_zones[$zone] = true;
+        }
     }
 
     foreach (hf_commerce_transter_required_zone_sets() as $required) {
@@ -170,7 +180,11 @@ function hf_commerce_transter_quote($destination) {
     // one of the city's postal sectors.
     $zone = $province === 'C'
         ? 'caba'
-        : ($zones[$province][$postcode] ?? $zones[$province][$cp4] ?? null);
+        : ($zones[$province][$postcode]
+            ?? $zones[$province][$cp4]
+            ?? $zones['*'][$postcode]
+            ?? $zones['*'][$cp4]
+            ?? null);
     if ($zone === null) {
         return null;
     }

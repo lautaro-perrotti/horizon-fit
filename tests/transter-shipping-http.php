@@ -161,6 +161,9 @@ $postal_zones = array(
     array('province' => 'B', 'postcode' => '2341', 'zone' => 'nacional_1'),
     array('province' => 'B', 'postcode' => '8000', 'zone' => 'nacional_2'),
     array('province' => 'S', 'postcode' => '2341', 'zone' => 'nacional_2'),
+    array('province' => '*', 'postcodes' => array('1625'), 'zone' => 'regional'),
+    array('province' => '*', 'postcodes' => array('2139'), 'zone' => 'nacional_1'),
+    array('province' => '*', 'postcodes' => array('3400'), 'zone' => 'nacional_2'),
 );
 
 if (is_file($enable_file)) {
@@ -176,15 +179,15 @@ expect(true, $caba['extensions']['horizon-fit-shipping']['enabled'], 'Active tar
 expect_shipping($caba, 530300, 111363);
 expect_shipping(quote('C', '1425', $token), 530300, 111363);
 foreach (array(
-    array('B', '1804', 889400, 186774),
-    array('B', '1814', 1187400, 249354),
-    array('B', 'B1814ABC', 1301800, 273378),
+    array('B', '1804', 836000, 175560),
+    array('B', '1814', 1066700, 224007),
+    array('B', 'B1814ABC', 1116700, 234507),
     array('B', '1708', 847700, 178017),
     array('B', 'B1708ABC', 847700, 178017),
     array('B', '1884', 1495000, 313950),
     array('B', '1878', 1350000, 283500),
-    array('B', '2341', 1301800, 273378),
-    array('S', '2341', 1630500, 342405),
+    array('B', '2341', 1116700, 234507),
+    array('S', '2341', 1313600, 275856),
 ) as list($province, $cp, $net, $tax)) {
     expect_shipping(quote($province, $cp, $token), $net, $tax);
 }
@@ -205,7 +208,9 @@ expect_shipping(quote('C', '1000', $token), 0, 0);
 $unrated = quote('B', '9999', $token);
 expect(array(), $unrated['shipping_rates'][0]['shipping_rates'] ?? array(), 'Unknown destination above threshold');
 $bahia = quote('B', '8000', $token);
-expect_shipping($bahia, 1630500, 342405);
+expect_shipping($bahia, 1313600, 275856);
+$corrientes = quote('W', '3400', $token);
+expect_shipping($corrientes, 1313600, 275856);
 $wrong_province = quote('C', '1804', $token);
 expect(array(), $wrong_province['shipping_rates'][0]['shipping_rates'] ?? array(), 'GBA postcode entered as CABA');
 expect_shipping(quote('C', '1000', $token), 0, 0);
@@ -220,7 +225,7 @@ $checkout = array(
     'payment_method' => 'bacs',
     'extensions' => array('horizon-fit-shipping' => array(
         'confirmed_total' => $local['totals']['total_price'],
-        'confirmed_shipping' => '1076174',
+        'confirmed_shipping' => '1290707',
     )),
 );
 list($status, $body) = store_request('checkout', $checkout, $token);
@@ -230,17 +235,17 @@ expect('hf_checkout_shipping_changed', $body['code'], 'Requote error');
 $regional = quote('B', '1814', $token);
 $checkout['extensions']['horizon-fit-shipping'] = array(
     'confirmed_total' => $regional['totals']['total_price'],
-    'confirmed_shipping' => '1436754',
+    'confirmed_shipping' => '1290707',
 );
 list($status, $body) = store_request('checkout', $checkout, $token);
 expect(200, $status, 'Place offline test order: ' . wp_json_encode($body['message'] ?? ''));
 $order = wc_get_order($body['order_id']);
-expect('11874.00', wc_format_decimal($order->get_shipping_total(), 2), 'Saved shipping net');
-expect('2493.54', wc_format_decimal($order->get_shipping_tax(), 2), 'Saved shipping IVA');
+expect('10667.00', wc_format_decimal($order->get_shipping_total(), 2), 'Saved shipping net');
+expect('2240.07', wc_format_decimal($order->get_shipping_tax(), 2), 'Saved shipping IVA');
 expect($regional['totals']['total_price'], (string) wc_add_number_precision((float) $order->get_total()), 'Saved order total');
 
 list($token) = new_cart('40000');
-expect_shipping(quote('B', '1804', $token), 889400, 186774);
+expect_shipping(quote('B', '1804', $token), 836000, 175560);
 update_option('woocommerce_shipping_tax_class', 'inherit');
 try {
     $without_tax = quote('B', '1804', $token);
