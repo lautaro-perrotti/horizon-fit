@@ -1,3 +1,19 @@
+<IfModule mod_headers.c>
+  # THE_REQUEST keeps the original checkout URL after WordPress rewrites it.
+  <If "%{THE_REQUEST} =~ m#[[:space:]]/wp-json/wc/store/v1/checkout/?[?[:space:]]#">
+    Header onsuccess unset Access-Control-Allow-Origin
+    Header always unset Access-Control-Allow-Origin
+    Header onsuccess unset Access-Control-Allow-Credentials
+    Header always unset Access-Control-Allow-Credentials
+    Header always merge Vary "Origin"
+
+    <If "req_novary('Origin') in { 'https://horizonfit.com.ar', 'https://www.horizonfit.com.ar', 'http://localhost:8088', 'http://localhost:8089', 'http://127.0.0.1:8088', 'http://127.0.0.1:8089' }">
+      Header always set Access-Control-Allow-Origin "expr=%{req_novary:Origin}"
+      Header always set Access-Control-Allow-Credentials "true"
+    </If>
+  </If>
+</IfModule>
+
 # WordPress REST API and Admin
 <IfModule mod_rewrite.c>
   RewriteEngine On

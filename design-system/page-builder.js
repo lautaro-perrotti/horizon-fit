@@ -399,7 +399,7 @@
         '@id': `${canonical}#faq`,
         mainEntity: [
           ['¿Cómo elijo mi talle?', 'Consultá la guía de talles y la información específica de cada producto. Si seguís con dudas, escribinos con tus medidas y el nombre de la prenda.'],
-          ['¿Qué cuotas están disponibles?', 'Ofrecemos 3 y 6 cuotas sin interés, sujeto a las tarjetas y medios habilitados en el checkout.'],
+          ['¿Qué cuotas están disponibles?', 'Ofrecemos 3 cuotas sin interés a partir de $70.000 y 6 cuotas sin interés a partir de $150.000, sujeto a las tarjetas y medios habilitados en el checkout.'],
           ['¿Cómo se calcula el envío?', 'Las opciones, costos y plazos disponibles se muestran en el checkout según el código postal y la dirección de entrega.'],
           ['¿Cómo sigo mi pedido?', 'Después del despacho enviamos la información de seguimiento al correo utilizado en la compra.'],
           ['¿Cuánto tiempo tengo para cambiar una prenda?', 'Podés solicitar un cambio dentro de los 6 meses o una devolución dentro de los 15 días, respetando las condiciones publicadas.']
@@ -5109,7 +5109,7 @@ ${renderFeaturedSetPriceHtml(pricing)}
           <div class="hf-checkout-view__trust-row" aria-label="Seguridad del pago">
             <span>${checkoutIconSvg('shield')} No guardamos tu tarjeta</span>
             <span>${checkoutIconSvg('lock')} Tokenización Payway</span>
-            <span>${checkoutIconSvg('check')} 3 y 6 cuotas sin interés</span>
+            <span>${checkoutIconSvg('check')} 3 y 6 cuotas sin interés · A partir de $70.000 y $150.000 respectivamente</span>
           </div>
           <p class="hf-checkout-view__payway-brands">Payway acepta tarjetas de débito, crédito y prepagas de las principales marcas como Visa, Mastercard, Cabal, American Express, Diners, Discover y Union Pay.</p>
         </div>
@@ -5144,6 +5144,12 @@ ${renderFeaturedSetPriceHtml(pricing)}
       const detectionEl = form.querySelector('[data-payway-card-detection]');
       const currency = getCartCurrency(cart);
       const totalRaw = Number(cart?.totals?.total_price || 0);
+      const productSubtotalRaw = Number(cart?.totals?.total_items || 0);
+      const minorUnit = Number.isFinite(Number(currency?.currency_minor_unit))
+        ? Number(currency.currency_minor_unit)
+        : 2;
+      const threeInstallmentsThresholdRaw = 70000 * Math.pow(10, minorUnit);
+      const sixInstallmentsThresholdRaw = 150000 * Math.pow(10, minorUnit);
       let binResolution = null;
       let binRequestSequence = 0;
       let lastObservedCardNumber = '';
@@ -5175,7 +5181,10 @@ ${renderFeaturedSetPriceHtml(pricing)}
         if (fundingType === 'DEBIT' || fundingType === 'PREPAID' || PAYWAY_DEBIT_PAYMENT_METHOD_IDS.has(methodId)) {
           return [1];
         }
-        return [1, 3, 6];
+        const periods = [1];
+        if (productSubtotalRaw >= threeInstallmentsThresholdRaw) periods.push(3);
+        if (productSubtotalRaw >= sixInstallmentsThresholdRaw) periods.push(6);
+        return periods;
       };
 
       const populateInstallments = async () => {
@@ -5329,7 +5338,7 @@ ${renderFeaturedSetPriceHtml(pricing)}
         const paymentCopy = {
           [PAYWAY_GATEWAY_ID]: {
             title: 'Tarjeta de crédito o débito',
-            description: 'Pagá con tarjeta de crédito o débito. Incluye 3 y 6 cuotas sin interés.'
+            description: 'Pagá con tarjeta de crédito o débito. Incluye 3 cuotas sin interés a partir de $70.000 y 6 cuotas sin interés a partir de $150.000.'
           },
           bacs: {
             title: 'Transferencia bancaria directa',
@@ -5408,15 +5417,49 @@ ${renderFeaturedSetPriceHtml(pricing)}
       }
       const subtotalText = formatStoreMoney(cart?.totals?.total_items || 0, currency);
       const shippingValue = cart?.totals?.total_shipping;
-      const shippingText = shippingValue === null || shippingValue === undefined
-        ? 'Se calcula después'
-        : formatStoreMoney(shippingValue || 0, currency);
+      const productSubtotalRaw = Number(cart?.totals?.total_items || 0);
+      const minorUnit = Number.isFinite(Number(currency?.currency_minor_unit))
+        ? Number(currency.currency_minor_unit)
+        : 2;
+      const qualifiesForFreeShipping = productSubtotalRaw >= (200000 * Math.pow(10, minorUnit));
+      const hasShippingProvince = Boolean(cart?.shipping_address?.state);
+      const shippingText = qualifiesForFreeShipping
+        ? 'Envío gratis'
+        : shippingValue === null || shippingValue === undefined
+          ? 'Se calcula al elegir la provincia'
+          : Number(shippingValue) === 0 && hasShippingProvince
+          ? 'Envío gratis'
+          : formatStoreMoney(shippingValue || 0, currency);
       const totalText = formatStoreMoney(cart?.totals?.total_price || 0, currency);
       subtotalEls.forEach(el => { el.textContent = subtotalText; });
       shippingEls.forEach(el => { el.textContent = shippingText; });
       totalEls.forEach(el => { el.textContent = totalText; });
       if (mobileTotalEl) mobileTotalEl.textContent = totalText;
     };
+
+    let shippingUpdateSequence = 0;
+    const refreshCheckoutShipping = async () => {
+      const shippingAddress = normalizeCheckoutAddress(collectFieldValues('shipping'));
+      if (!shippingAddress.state) return commerceState.cart;
+
+      const sequence = ++shippingUpdateSequence;
+      const cart = await storeApiFetch('/cart/update-customer', {
+        method: 'POST',
+        body: { shipping_address: shippingAddress }
+      });
+      if (sequence !== shippingUpdateSequence) return commerceState.cart;
+      commerceState.cart = cart;
+      updateOrderSummary(cart);
+      return cart;
+    };
+
+    const shippingProvinceInput = fields.get('shipping.state');
+    shippingProvinceInput?.addEventListener('change', () => {
+      void refreshCheckoutShipping().catch(() => {
+        // El checkout conserva el texto de espera si WooCommerce no pudo
+        // recalcular todavía; el intento vuelve a ocurrir al cambiar provincia.
+      });
+    });
 
     mobileSummaryToggle?.addEventListener('click', () => {
       if (!mobileSummaryPanel) return;
@@ -5482,6 +5525,10 @@ ${renderFeaturedSetPriceHtml(pricing)}
         sameAddressToggle.addEventListener('change', syncBillingVisibility);
         syncBillingVisibility();
       }
+
+      // El estado inicial de provincia es CABA; recalculamos para que el
+      // resumen y el total no queden en cero antes de enviar el formulario.
+      await refreshCheckoutShipping().catch(() => {});
 
       trackGa4('beginCheckout', cart);
       trackMetaPixel('beginCheckout', cart);

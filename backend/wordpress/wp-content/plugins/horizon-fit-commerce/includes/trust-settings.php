@@ -11,9 +11,9 @@ if (!defined('ABSPATH')) {
 function hf_trust_defaults() {
     return [
         'items' => [
-            ['title' => 'Envíos gratis a todo el país', 'description' => 'Con opciones disponibles en checkout'],
-            ['title' => '3 CUOTAS SIN INTERÉS', 'description' => '6 cuotas sin interés desde $150.000'],
-            ['title' => 'Cambios fáciles', 'description' => 'Tenés 6 meses para cambios y 15 días para devoluciones'],
+            ['title' => 'ENVÍOS GRATIS A TODO EL PAÍS', 'description' => 'Con compras desde $200.000'],
+            ['title' => '3 Y 6 CUOTAS SIN INTERÉS', 'description' => 'A partir de $70.000 y $150.000 respectivamente'],
+            ['title' => 'Cambios fáciles', 'description' => '30 días corridos desde tu compra'],
             ['title' => 'Atención personalizada', 'description' => 'Te acompañamos antes y después de tu compra'],
         ],
         'pdpItems' => [
@@ -131,17 +131,25 @@ function hf_trust_get_settings() {
 
     // Migra la política anterior sin pisar futuras ediciones que ya utilicen
     // los importes y plazos vigentes.
-    if (isset($items[0]) && (stripos((string) ($items[0]['title'] ?? ''), '$150.000') !== false || stripos((string) ($items[0]['description'] ?? ''), '$150.000') !== false)) {
+    if (isset($items[0]) && (
+        stripos((string) ($items[0]['title'] ?? ''), '$150.000') !== false
+        || stripos((string) ($items[0]['description'] ?? ''), '$150.000') !== false
+        || strcasecmp(trim((string) ($items[0]['description'] ?? '')), 'Con opciones disponibles en checkout') === 0
+    )) {
         $items[0] = $defaults['items'][0];
     }
     if (isset($items[1]) && (
         stripos((string) ($items[1]['title'] ?? ''), '3 Y 6 CUOTAS') !== false
         || stripos((string) ($items[1]['title'] ?? ''), '$60.000') !== false
         || stripos((string) ($items[1]['description'] ?? ''), 'tarjetas habilitadas') !== false
+        || strcasecmp(trim((string) ($items[1]['description'] ?? '')), '6 cuotas sin interés desde $150.000') === 0
     )) {
         $items[1] = $defaults['items'][1];
     }
-    if (isset($items[2]) && stripos((string) ($items[2]['description'] ?? ''), '6 meses') === false) {
+    if (isset($items[2]) && (
+        stripos((string) ($items[2]['description'] ?? ''), '6 meses') === false
+        || strcasecmp(trim((string) ($items[2]['description'] ?? '')), 'Tenés 6 meses para cambios y 15 días para devoluciones') === 0
+    )) {
         $items[2] = $defaults['items'][2];
     }
     if (isset($pdp_items[0]) && stripos((string) ($pdp_items[0]['descriptionHtml'] ?? ''), '$150.000') !== false) {

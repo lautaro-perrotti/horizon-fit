@@ -532,7 +532,18 @@ function hf_storefront_write_route($template, $route, $seo) {
     if (! wp_mkdir_p($directory)) {
         return false;
     }
-    return false !== file_put_contents(trailingslashit($directory) . 'index.html', hf_storefront_render_seo_html($template, $seo), LOCK_EX);
+    $target = trailingslashit($directory) . 'index.html';
+    $temporary = $target . '.' . wp_generate_uuid4() . '.tmp';
+    if (false === file_put_contents($temporary, hf_storefront_render_seo_html($template, $seo), LOCK_EX)) {
+        return false;
+    }
+    // Both WordPress and WP-CLI regenerate this cache under different users.
+    // Replacing within the writable directory also avoids serving half a file.
+    if (! rename($temporary, $target)) {
+        @unlink($temporary);
+        return false;
+    }
+    return true;
 }
 
 function hf_storefront_product_seo($product) {

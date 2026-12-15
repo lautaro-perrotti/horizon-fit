@@ -313,7 +313,17 @@ class WC_Payment_Gateway_Payway extends WC_Payment_Gateway {
 
 			return $result;
 
-		} catch ( Exception $e ) {
+		} catch ( \Throwable $e ) {
+			// PHP 8 SDK failures can be Errors/TypeErrors, not only Exceptions.
+			// Always return a gateway failure so the Store API can serialize a
+			// response instead of ending with an empty 200 response.
+			if ( function_exists( 'wc_get_logger' ) ) {
+				wc_get_logger()->error(
+					'Payway checkout error: ' . get_class( $e ) . ': ' . $e->getMessage(),
+					array( 'source' => 'payway-gateway' )
+				);
+			}
+
 			// TODO: log the error through custom wc_get_logger() implementation
 			wc_add_notice(
 				__('Payment error:', 'wc-gateway-payway') . $e->getMessage(),

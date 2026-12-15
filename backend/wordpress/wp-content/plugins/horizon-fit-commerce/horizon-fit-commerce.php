@@ -26,6 +26,10 @@ require_once HF_COMMERCE_DIR . 'includes/product-size-table-fields.php';
 require_once HF_COMMERCE_DIR . 'includes/product-parent-sku.php';
 require_once HF_COMMERCE_DIR . 'includes/product-catalog-operational-data.php';
 require_once HF_COMMERCE_DIR . 'includes/checkout-fields.php';
+require_once HF_COMMERCE_DIR . 'includes/shipping-rates.php';
+if ( file_exists( HF_COMMERCE_DIR . 'includes/checkout-concurrency.php' ) ) {
+	require_once HF_COMMERCE_DIR . 'includes/checkout-concurrency.php';
+}
 require_once HF_COMMERCE_DIR . 'includes/newsletter.php';
 require_once HF_COMMERCE_DIR . 'includes/menu-items.php';
 require_once HF_COMMERCE_DIR . 'includes/footer-settings.php';
@@ -37,8 +41,13 @@ require_once HF_COMMERCE_DIR . 'includes/design-settings.php';
 require_once HF_COMMERCE_DIR . 'includes/storefront-seo-cache.php';
 require_once HF_COMMERCE_DIR . 'includes/meta-conversions-api.php';
 require_once HF_COMMERCE_DIR . 'includes/transter-integration.php';
+if ( file_exists( HF_COMMERCE_DIR . 'includes/dux-integration.php' ) ) {
+	require_once HF_COMMERCE_DIR . 'includes/dux-integration.php';
+}
 require_once HF_COMMERCE_DIR . 'includes/payment-analytics.php';
-require_once HF_COMMERCE_DIR . 'includes/admin-panel.php';
+if ( file_exists( HF_COMMERCE_DIR . 'includes/admin-panel.php' ) ) {
+	require_once HF_COMMERCE_DIR . 'includes/admin-panel.php';
+}
 
 // La contraseña de las cuentas creadas durante el checkout la define el cliente
 // en el formulario. No enviar el email automático de configuración de contraseña.
@@ -49,10 +58,6 @@ add_action('woocommerce_checkout_order_created', 'hf_commerce_mark_order_origin_
 
 // Regenerar caché de featured-products cuando se guarda/actualiza un producto
 add_action('save_post_product', 'hf_regenerate_featured_products_cache');
-
-// Habilitar REST API pública para WooCommerce sin autenticación
-// Este filter intercepta la validación de permisos de WooCommerce
-add_filter('rest_authentication_errors', '__return_true', 0);
 
 add_filter('allowed_http_origin', function($allowed_origin, $origin) {
     if (! $origin) {
@@ -84,6 +89,7 @@ add_filter('rest_allowed_cors_headers', function($headers) {
         'Nonce',
         'Cart-Token',
         'X-WP-Nonce',
+        'X-HF-Checkout-Attempt',
     ))));
 });
 
@@ -106,12 +112,55 @@ add_filter('allowed_redirect_hosts', function($hosts) {
 
 add_filter('rest_pre_serve_request', function($served, $result, $request, $server) {
     $origin = isset($_SERVER['HTTP_ORIGIN']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_ORIGIN'])) : '';
-    if ($origin) {
-        header('Access-Control-Allow-Credentials: true');
-        header('Vary: Origin');
+    if (! $origin) {
+        return $served;
     }
+
+    $host = wp_parse_url($origin, PHP_URL_HOST);
+    $port = wp_parse_url($origin, PHP_URL_PORT);
+    $is_local = in_array($host, array('localhost', '127.0.0.1'), true)
+        && in_array((string) $port, array('8088', '8089'), true);
+    $is_storefront = in_array($host, array('horizonfit.com.ar', 'www.horizonfit.com.ar'), true);
+    if (! $is_local && ! $is_storefront) {
+        return $served;
+    }
+
+    // Apply the origin at the final REST response stage as well. Some payment
+    // gateways finish the checkout response after the regular REST headers.
+    header('Access-Control-Allow-Origin: ' . $origin, true);
+    header('Access-Control-Allow-Credentials: true', true);
+    header('Access-Control-Allow-Methods: OPTIONS, GET, POST, PUT, PATCH, DELETE', true);
+    header('Access-Control-Allow-Headers: Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type, Nonce, Cart-Token, X-HF-Checkout-Attempt', true);
+    header('Access-Control-Expose-Headers: X-WP-Total, X-WP-TotalPages, Link, Nonce, Nonce-Timestamp, User-ID, Cart-Token, Cart-Hash', true);
+    header('Vary: Origin', false);
     return $served;
 }, 10, 4);
+
+// Algunas pasarelas generan la respuesta final del checkout fuera del flujo
+// normal de REST. Repetimos los headers CORS en send_headers para que el
+// navegador pueda leer también esas respuestas 200/400 del POST de pago.
+add_action('send_headers', function() {
+    $origin = isset($_SERVER['HTTP_ORIGIN']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_ORIGIN'])) : '';
+    if (! $origin) {
+        return;
+    }
+
+    $host = wp_parse_url($origin, PHP_URL_HOST);
+    $port = wp_parse_url($origin, PHP_URL_PORT);
+    $is_local = in_array($host, array('localhost', '127.0.0.1'), true)
+        && in_array((string) $port, array('8088', '8089'), true);
+    $is_storefront = in_array($host, array('horizonfit.com.ar', 'www.horizonfit.com.ar'), true);
+    if (! $is_local && ! $is_storefront) {
+        return;
+    }
+
+    header('Access-Control-Allow-Origin: ' . $origin, true);
+    header('Access-Control-Allow-Credentials: true', true);
+    header('Access-Control-Allow-Methods: OPTIONS, GET, POST, PUT, PATCH, DELETE', true);
+    header('Access-Control-Allow-Headers: Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type, Nonce, Cart-Token, X-HF-Checkout-Attempt', true);
+    header('Access-Control-Expose-Headers: X-WP-Total, X-WP-TotalPages, Link, Nonce, Nonce-Timestamp, User-ID, Cart-Token, Cart-Hash', true);
+    header('Vary: Origin', false);
+}, 1);
 
 function hf_commerce_mark_order_origin_direct($order) {
     if (! $order instanceof WC_Order) {
@@ -127,7 +176,7 @@ function hf_commerce_mark_order_origin_direct($order) {
     }
 
     if (! $order->get_meta('_wc_order_attribution_session_entry', true)) {
-        $order->update_meta_data('_wc_order_attribution_session_entry', hf_commerce_frontend_url('/'));
+        $order->update_meta_data('_wc_order_attribution_session_entry', trailingslashit(hf_commerce_public_frontend_origin()));
     }
 
     if (! $order->get_meta('_wc_order_attribution_session_pages', true)) {
