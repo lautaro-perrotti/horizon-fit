@@ -5816,7 +5816,7 @@
           '    </div>' +
           '    <div class="hf-pdp-trust-content">' +
           '      <h2 class="hf-pdp-trust-title">CAMBIOS Y DEVOLUCIONES</h2>' +
-          '      <p class="hf-pdp-trust-text">¿Dudas sobre tu elección? Tenés hasta 6 meses para cambiar tu compra y hasta 15 días para solicitar una devolución.</p>' +
+          '      <p class="hf-pdp-trust-text">¿Necesitás hacer tu devolución? Tenés hasta 30 días corridos para realizarla. Comunicate con nosotros.</p>' +
           '    </div>' +
           '  </div>' +
           '  <div class="hf-pdp-trust-item">' +
@@ -7128,7 +7128,7 @@
             </div>
             <div class="trust-item__content">
               <h3 class="trust-item__title">Cambios f&aacute;ciles</h3>
-              <p class="trust-item__description">Ten&eacute;s 6 meses para cambios y 15 d&iacute;as para devoluciones</p>
+              <p class="trust-item__description">Devoluciones dentro de 30 d&iacute;as corridos</p>
             </div>
           </div>
           <div class="trust-item">
