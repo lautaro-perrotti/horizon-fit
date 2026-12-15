@@ -90,6 +90,7 @@ function hf_commerce_transter_postal_zones() {
     }
 
     $index = array();
+    $province_defaults = array();
     $ambiguous = array();
     $found_zones = array();
     $allowed_zones = hf_commerce_transter_net_rates();
@@ -100,6 +101,20 @@ function hf_commerce_transter_postal_zones() {
         $is_caba = $zone === 'caba';
         $is_gba = in_array($zone, array('gba_a', 'gba_b', 'gba_c'), true);
         $is_global = $province === '*';
+        $is_province_only = ($row['province_only'] ?? false) === true;
+        if ($is_province_only) {
+            if (! is_string($province) || $is_global || in_array($province, array('B', 'C'), true)
+                || ! is_string($zone) || ! isset($allowed_zones[$zone])
+                || $is_caba || $is_gba) {
+                return $zones;
+            }
+            if (! isset($province_defaults[$province])
+                || $allowed_zones[$zone] < $allowed_zones[$province_defaults[$province]]) {
+                $province_defaults[$province] = $zone;
+            }
+            $found_zones[$zone] = true;
+            continue;
+        }
         $postcodes = isset($row['postcodes']) && is_array($row['postcodes'])
             ? $row['postcodes']
             : array($row['postcode'] ?? null);
@@ -153,7 +168,10 @@ function hf_commerce_transter_postal_zones() {
             }
         }
         if ($complete) {
-            $zones = $index;
+            $zones = array(
+                'postal' => $index,
+                'province_defaults' => $province_defaults,
+            );
             break;
         }
     }
@@ -165,7 +183,8 @@ function hf_commerce_transter_quote($destination) {
     $country = strtoupper(trim((string) ($destination['country'] ?? '')));
     $province = strtoupper(trim((string) ($destination['state'] ?? '')));
     $postcode = hf_commerce_transter_postcode($province, (string) ($destination['postcode'] ?? ''));
-    if ($country !== 'AR' || $postcode === '') {
+    $needs_postcode = in_array($province, array('B', 'C'), true);
+    if ($country !== 'AR' || ($needs_postcode && $postcode === '')) {
         return null;
     }
 
@@ -174,17 +193,22 @@ function hf_commerce_transter_quote($destination) {
         return null;
     }
 
-    $cp4 = strlen($postcode) === 4 ? $postcode : substr($postcode, 1, 4);
-    // CABA is selected by the province itself; its CP is still validated by
-    // the normal Argentine postcode parser, but does not need a row for every
-    // one of the city's postal sectors.
-    $zone = $province === 'C'
-        ? 'caba'
-        : ($zones[$province][$postcode]
-            ?? $zones[$province][$cp4]
-            ?? $zones['*'][$postcode]
-            ?? $zones['*'][$cp4]
-            ?? null);
+    if ($province === 'C') {
+        $zone = 'caba';
+    } elseif ($province === 'B') {
+        $cp4 = strlen($postcode) === 4 ? $postcode : substr($postcode, 1, 4);
+        $postal = $zones['postal'];
+        $zone = $postal[$province][$postcode]
+            ?? $postal[$province][$cp4]
+            ?? $postal['*'][$postcode]
+            ?? $postal['*'][$cp4]
+            ?? null;
+    } else {
+        // For provinces outside CABA/Buenos Aires the source tariff table
+        // overlaps categories. Use the lowest configured tariff by province;
+        // postcode is intentionally not required or used here.
+        $zone = $zones['province_defaults'][$province] ?? null;
+    }
     if ($zone === null) {
         return null;
     }

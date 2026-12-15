@@ -164,6 +164,13 @@ $postal_zones = array(
     array('province' => '*', 'postcodes' => array('1625'), 'zone' => 'regional'),
     array('province' => '*', 'postcodes' => array('2139'), 'zone' => 'nacional_1'),
     array('province' => '*', 'postcodes' => array('3400'), 'zone' => 'nacional_2'),
+    array('province' => 'W', 'zone' => 'regional', 'province_only' => true),
+    array('province' => 'W', 'zone' => 'nacional_2', 'province_only' => true),
+    array('province' => 'X', 'zone' => 'nacional_1', 'province_only' => true),
+    array('province' => 'K', 'zone' => 'nacional_2', 'province_only' => true),
+    array('province' => 'S', 'zone' => 'regional', 'province_only' => true),
+    array('province' => 'S', 'zone' => 'nacional_1', 'province_only' => true),
+    array('province' => 'S', 'zone' => 'nacional_2', 'province_only' => true),
 );
 
 if (is_file($enable_file)) {
@@ -187,7 +194,7 @@ foreach (array(
     array('B', '1884', 1495000, 313950),
     array('B', '1878', 1350000, 283500),
     array('B', '2341', 1116700, 234507),
-    array('S', '2341', 1313600, 275856),
+    array('S', '', 1066700, 224007),
 ) as list($province, $cp, $net, $tax)) {
     expect_shipping(quote($province, $cp, $token), $net, $tax);
 }
@@ -209,8 +216,12 @@ $unrated = quote('B', '9999', $token);
 expect(array(), $unrated['shipping_rates'][0]['shipping_rates'] ?? array(), 'Unknown destination above threshold');
 $bahia = quote('B', '8000', $token);
 expect_shipping($bahia, 1313600, 275856);
-$corrientes = quote('W', '3400', $token);
-expect_shipping($corrientes, 1313600, 275856);
+$corrientes = quote('W', '', $token);
+expect_shipping($corrientes, 1066700, 224007);
+$cordoba = quote('X', '', $token);
+expect_shipping($cordoba, 1116700, 234507);
+$catamarca = quote('K', '', $token);
+expect_shipping($catamarca, 1313600, 275856);
 $wrong_province = quote('C', '1804', $token);
 expect(array(), $wrong_province['shipping_rates'][0]['shipping_rates'] ?? array(), 'GBA postcode entered as CABA');
 expect_shipping(quote('C', '1000', $token), 0, 0);
