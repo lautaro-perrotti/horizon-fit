@@ -1,5 +1,6 @@
 const CHANNELS = new Set(['whatsapp', 'instagram', 'messenger', 'webchat', 'simulator']);
 const STATUSES = new Set(['open', 'pending', 'human', 'resolved', 'closed']);
+const loggedContractWarnings = new Set();
 
 const normalizeIntentText = (value = '') => String(value || '').toLocaleLowerCase('es-AR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -80,23 +81,81 @@ export function matchesConversationFilters(item, { q = '', channel = '', status 
   const statusMatch = !status || (status === 'pending' ? item.status === 'pending' || item.humanState === 'pending' : status === 'human' ? item.humanState === 'human' : item.status === status);
   const channelMatch = !channel || item.channel === channel;
   const operatorMatch = !operator || item.assignedTo === operator;
-  const tagMatch = !tag || (item.contact?.tags || []).includes(tag);
+  const tagMatch = !tag || normalizeListField(item.contact?.tags, 'contact.tags', { conversationId: item.id }).includes(tag);
   return statusMatch && channelMatch && operatorMatch && tagMatch && (!query || haystack.includes(query));
 }
 
-export function conversationProfile(conversation, { messages = [], contact = null, lead = null, notes = [], outbox = [], alerts = [], feedback = [] } = {}) {
-  const productRefs = messages.flatMap((message) => message.productRefs || message.metadata?.productRefs || []).filter(Boolean);
-  const preferences = conversation?.commercialContext?.preferences || conversation?.preferences || [];
+function describeContractValue(value) {
   return {
-    identities: contact?.identities || [],
-    productsMentioned: [...new Set(productRefs)],
-    preferences: Array.isArray(preferences) ? [...new Set(preferences)] : preferences,
-    notes,
-    lead,
-    alerts: alerts.filter((item) => item.conversationId === conversation?.id),
-    delivery: outbox.map((item) => ({ id: item.id, status: item.status, error: item.errorInfo || null, updatedAt: item.statusAt || item.createdAt })),
-    feedback: feedback.filter((item) => item.messageId && messages.some((message) => message.id === item.messageId)),
+    receivedType: value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value,
+    receivedIsArray: Array.isArray(value),
+    receivedKeys: value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).slice(0, 12) : undefined,
   };
 }
 
-export const testing = { displayChannel, normalizeConversationState, applyConversationAction, matchesConversationFilters, conversationProfile, hasExplicitHumanRequest };
+export function normalizeListField(value, field, { conversationId = null } = {}) {
+  if (Array.isArray(value)) return value;
+  if (value === null || value === undefined) return [];
+  const description = describeContractValue(value);
+  const warningKey = `${conversationId || 'unknown'}:${field}:${description.receivedType}:${(description.receivedKeys || []).join(',')}`;
+  if (!loggedContractWarnings.has(warningKey)) {
+    loggedContractWarnings.add(warningKey);
+    console.warn(JSON.stringify({ event: 'dashboard_data_contract_inconsistency', field, conversationId, ...description }));
+  }
+  if (typeof value === 'string') return value.trim() ? [value] : [];
+  if (value && typeof value === 'object') {
+    if (field.endsWith('preferences')) return Object.entries(value).map(([key, item]) => `${key}: ${typeof item === 'string' ? item : JSON.stringify(item)}`);
+    return Object.values(value);
+  }
+  return [];
+}
+
+export function normalizeContactForDashboard(contact, conversationId = null) {
+  if (!contact || typeof contact !== 'object' || Array.isArray(contact)) return contact || null;
+  return {
+    ...contact,
+    tags: normalizeListField(contact.tags, 'contact.tags', { conversationId }),
+    identities: normalizeListField(contact.identities, 'contact.identities', { conversationId }),
+  };
+}
+
+export function normalizeConversationDashboardResponse(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const conversationId = payload.id || null;
+  const profile = payload.profile && typeof payload.profile === 'object' && !Array.isArray(payload.profile) ? payload.profile : {};
+  return {
+    ...payload,
+    contact: normalizeContactForDashboard(payload.contact, conversationId),
+    messages: normalizeListField(payload.messages, 'messages', { conversationId }),
+    outbox: normalizeListField(payload.outbox, 'outbox', { conversationId }),
+    notes: normalizeListField(payload.notes, 'notes', { conversationId }),
+    profile: {
+      ...profile,
+      identities: normalizeListField(profile.identities, 'profile.identities', { conversationId }),
+      productsMentioned: normalizeListField(profile.productsMentioned, 'profile.productsMentioned', { conversationId }),
+      preferences: normalizeListField(profile.preferences, 'profile.preferences', { conversationId }),
+      notes: normalizeListField(profile.notes, 'profile.notes', { conversationId }),
+      delivery: normalizeListField(profile.delivery, 'profile.delivery', { conversationId }),
+      alerts: normalizeListField(profile.alerts, 'profile.alerts', { conversationId }),
+      feedback: normalizeListField(profile.feedback, 'profile.feedback', { conversationId }),
+    },
+  };
+}
+
+export function conversationProfile(conversation, { messages = [], contact = null, lead = null, notes = [], outbox = [], alerts = [], feedback = [] } = {}) {
+  const safeMessages = normalizeListField(messages, 'messages', { conversationId: conversation?.id });
+  const productRefs = safeMessages.flatMap((message) => normalizeListField(message.productRefs || message.metadata?.productRefs, 'message.productRefs', { conversationId: conversation?.id })).filter(Boolean);
+  const preferences = conversation?.commercialContext?.preferences || conversation?.preferences || [];
+  return {
+    identities: normalizeListField(contact?.identities, 'contact.identities', { conversationId: conversation?.id }),
+    productsMentioned: [...new Set(productRefs)],
+    preferences: [...new Set(normalizeListField(preferences, 'profile.preferences', { conversationId: conversation?.id }))],
+    notes: normalizeListField(notes, 'notes', { conversationId: conversation?.id }),
+    lead,
+    alerts: alerts.filter((item) => item.conversationId === conversation?.id),
+    delivery: normalizeListField(outbox, 'outbox', { conversationId: conversation?.id }).map((item) => ({ id: item.id, status: item.status, error: item.errorInfo || null, updatedAt: item.statusAt || item.createdAt })),
+    feedback: feedback.filter((item) => item.messageId && safeMessages.some((message) => message.id === item.messageId)),
+  };
+}
+
+export const testing = { displayChannel, normalizeConversationState, applyConversationAction, matchesConversationFilters, conversationProfile, hasExplicitHumanRequest, normalizeListField, normalizeConversationDashboardResponse };

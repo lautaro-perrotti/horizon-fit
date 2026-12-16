@@ -1,4 +1,6 @@
 const API = '/api';
+import { normalizeConversationList, normalizeConversationPayload } from './data-contract.js';
+
 const state = { view: 'overview', token: localStorage.getItem('hf_admin_token') || '', authMode: 'legacy_token', authenticated: false, authUser: null, conversations: [], selectedId: 'conv_sofia', selectedConversation: null, manualDrafts: {}, messageView: { conversationId: '', stickToBottom: true, scrollTop: 0, messageCount: 0, unread: 0, forceScroll: false }, customers: [], selectedCustomerId: '', selectedCustomer: null, products: [], knowledge: [], leads: [], opportunities: [], selectedOpportunityId: '', selectedOpportunity: null, tasks: [], commercialMetrics: null, automations: [], automationExecutions: [], automationMetrics: null, automationJobs: [], messageTemplates: [], automationTestResult: null, semanticCatalog: [], semanticMetrics: null, semanticSynonyms: [], selectedSemanticId: '', selectedSemantic: null, commerceSync: null, commerceIntegrity: null, shippingRules: [], shippingMetrics: null, commerceWorkflows: [], commerceExecutions: [], selectedCommerceExecution: null, settings: null, settingsHistory: [], playgroundScenarios: [], alerts: [], feedback: [], playground: { sessionId: `playground:${Date.now()}`, name: 'Cliente de prueba', channel: 'whatsapp', messages: [] }, overview: null, whatsapp: null, channels: [], operators: [], telegram: null, search: '', channelFilter: '', statusFilter: '', operatorFilter: '', tagFilter: '', customerSearch: '', semanticSearch: '', semanticCategory: '', semanticFamily: '', semanticStatus: '', opportunityFilters: { stage: '', channel: '', operator: '', priority: '', product: '', from: '', to: '' }, taskFilter: 'open' };
 state.selectedKnowledge = null;
 state.knowledgeDraft = null;
@@ -351,7 +353,7 @@ async function refresh() {
   const failed = results.map((result, index) => result.status === 'rejected' ? ['/overview', '/conversations', '/customers', '/products', '/knowledge', '/leads', '/opportunities', '/tasks', '/commercial-metrics', '/automations', '/automation-executions', '/automation-metrics', '/automation-jobs', '/message-templates', '/settings', '/settings/history', '/playground/scenarios', '/alerts', '/feedback', '/whatsapp/status', '/channels', '/operators', '/telegram/status', '/semantic-catalog', '/semantic-metrics', '/semantic-synonyms'][index] : null).filter(Boolean);
   if (failed.length) console.warn(JSON.stringify({ event: 'dashboard_refresh_partial', failed }));
   if (!state.conversations.some((item) => item.id === state.selectedId)) state.selectedId = state.conversations[0]?.id || '';
-  state.selectedConversation = state.selectedId ? await api(`/conversations/${state.selectedId}`).catch(() => null) : null;
+  state.selectedConversation = state.selectedId ? normalizeConversationPayload(await api(`/conversations/${state.selectedId}`).catch(() => null)) : null;
   if (state.selectedCustomerId) state.selectedCustomer = await api(`/customers/${state.selectedCustomerId}`).catch(() => null);
   if (state.selectedOpportunityId) state.selectedOpportunity = await api(`/opportunities/${state.selectedOpportunityId}`).catch(() => null);
   const commerce = await Promise.allSettled([api('/woocommerce/sync-status'), api('/woocommerce/catalog-integrity'), api('/shipping/rules'), api('/shipping/metrics'), api('/commerce/workflows'), api('/commerce/executions')]);
@@ -379,7 +381,7 @@ async function refreshConversationList() {
   try {
     const conversations = await api(`/conversations${params.toString() ? `?${params.toString()}` : ''}`);
     if (requestVersion !== conversationListRequestVersion) return;
-    state.conversations = conversations;
+    state.conversations = normalizeConversationList(conversations);
     if (!state.conversations.some((item) => item.id === state.selectedId)) {
       state.selectedId = state.conversations[0]?.id || '';
       state.selectedConversation = null;
@@ -393,7 +395,7 @@ async function refreshConversationList() {
   }
 }
 
-async function selectConversation(id) { state.selectedId = id; state.messageView = { ...state.messageView, conversationId: id, stickToBottom: true, scrollTop: 0, messageCount: 0, unread: 0, forceScroll: true }; state.selectedConversation = await api(`/conversations/${id}`); render(); scheduleMessageViewport(); }
+async function selectConversation(id) { state.selectedId = id; state.messageView = { ...state.messageView, conversationId: id, stickToBottom: true, scrollTop: 0, messageCount: 0, unread: 0, forceScroll: true }; state.selectedConversation = normalizeConversationPayload(await api(`/conversations/${id}`), { conversationId: id }); render(); scheduleMessageViewport(); }
 function bindView() {
   $('#logout-button')?.addEventListener('click', async () => { await fetch(`${API}/auth/logout`, { method: 'POST', credentials: 'same-origin' }); state.authenticated = false; state.authUser = null; state.token = ''; localStorage.removeItem('hf_admin_token'); window.location.reload(); });
   $('#refresh-overview')?.addEventListener('click', async () => { await refresh(); toast('Overview actualizado'); });
@@ -647,7 +649,7 @@ document.addEventListener('click', async (event) => {
   if (openConversation) {
     state.selectedId = openConversation.dataset.openConversation;
     state.view = 'inbox';
-    state.selectedConversation = await api(`/conversations/${encodeURIComponent(state.selectedId)}`).catch(() => null);
+    state.selectedConversation = normalizeConversationPayload(await api(`/conversations/${encodeURIComponent(state.selectedId)}`).catch(() => null), { conversationId: state.selectedId });
     render();
     return;
   }
@@ -801,7 +803,7 @@ function omnichannelInboxView() {
   const modeLabel = c?.humanState === 'pending' ? 'Pendiente de humano' : c?.humanState === 'human' ? 'Operador' : c?.assistantEnabled ? 'Asistente activo' : 'Asistente pausado';
   const technical = c?.technicalError ? `<div class="sim-note" style="margin:10px 14px;background:#fff0e6;border-color:#f2d2bc;color:#8e5b37"><strong>Error técnico ${esc(c.technicalError.kind || '')}</strong>${c.technicalError.message ? ` · ${esc(c.technicalError.message)}` : ''}<br><span>El fallo técnico queda separado del estado de atención humana.</span></div>` : '';
   const identities = (c?.profile?.identities || c?.contact?.identities || []).map((identity) => `<div class="detail-row"><span>${esc(channelLabel(identity.channel))}</span><strong class="mono">${esc(identity.externalUserId)}</strong></div>`).join('') || '<span class="muted">Sin identificadores adicionales.</span>';
-  const products = (c?.profile?.productsMentioned || []).map((product) => `<span class="tag">${esc(product)}</span>`).join(' ') || '<span class="muted">Todavía no hay productos registrados.</span>';
+  const products = (c?.profile?.productsMentioned || []).map((product) => { const label = product && typeof product === 'object' ? product.name || product.productName || product.productId || '' : product; return `<span class="tag">${esc(label)}</span>`; }).join(' ') || '<span class="muted">Todavía no hay productos registrados.</span>';
   const preferences = (c?.profile?.preferences || []).map((preference) => `<span class="tag">${esc(preference)}</span>`).join(' ') || '<span class="muted">Sin preferencias registradas.</span>';
   const tags = (c?.contact?.tags || []).map((tag) => `<button class="tool-chip" data-tag-remove="${esc(tag)}">${esc(tag)} ×</button>`).join('');
   const sourceLabel = c?.simulated ? 'Simulación local · sin proveedor externo' : 'Canal conectado';
@@ -816,9 +818,10 @@ async function refreshSelectedConversation() {
   const conversationId = state.selectedId;
   try {
     const conversation = await api(`/conversations/${conversationId}`);
-    conversation.notes = await api(`/conversations/${conversationId}/notes`).catch(() => []);
+    const notes = await api(`/conversations/${conversationId}/notes`).catch(() => []);
+    const normalizedConversation = normalizeConversationPayload({ ...conversation, notes }, { conversationId, endpoint: `/api/conversations/${conversationId}` });
     if (requestVersion !== viewRequestVersion || state.selectedId !== conversationId) return;
-    state.selectedConversation = conversation;
+    state.selectedConversation = normalizedConversation;
     render();
   } catch (error) {
     if (requestVersion !== viewRequestVersion || state.selectedId !== conversationId) return;

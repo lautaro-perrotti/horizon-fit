@@ -15,7 +15,7 @@ import { enqueueOutbound, retryOutbound, startOutboxWorker } from './outbox.js';
 import { discardPendingAssistantWork, supersedePendingAssistantReplies } from './core/reply-queue.js';
 import { validateEditableSettings } from './core/settings-policy.js';
 import { authenticateRequest, checkLoginAttempt, clearLoginAttempts, createSessionValue, getAuthMode, sessionCookie, verifyLogin, recordLoginFailure } from './auth.js';
-import { applyConversationAction, conversationProfile, displayChannel, matchesConversationFilters, normalizeConversationState } from './core/conversation-state.js';
+import { applyConversationAction, conversationProfile, displayChannel, matchesConversationFilters, normalizeContactForDashboard, normalizeConversationDashboardResponse, normalizeConversationState } from './core/conversation-state.js';
 import { LEAD_PIPELINE, ensureCustomer, linkIdentity, normalizeCustomerState, normalizeEmail, normalizePhone, customerView, resolveCustomer, unlinkIdentity } from './core/crm.js';
 import { OPPORTUNITY_PRIORITIES, OPPORTUNITY_STAGES, TASK_TYPES, createOpportunity, createTask, convertOpportunity, getCommercialMetrics, getOpportunity, normalizeOpportunityState, opportunityView, taskView, updateOpportunity, updateTask, recordCommercialEvent } from './core/opportunities.js';
 import { ACTION_TYPES, appendAutomationEvent, automationMetrics, cancelAutomationJob, createAutomation, createTemplate, deleteAutomation, duplicateAutomation, ensureAutomationState, executeAutomation, processAutomationEvents, runAutomationJobs, updateAutomation, updateTemplate } from './core/automations.js';
@@ -179,7 +179,7 @@ async function api(req, res, url) {
       const messages = state.messages.filter((message) => message.conversationId === item.id && message.tenantId === tenantId);
       const delivery = deliverySummary(state, item.id);
       const contact = state.contacts.find((entry) => entry.id === item.contactId && entry.tenantId === tenantId);
-      return { ...item, contact, lastMessage: [...messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0], channel: displayChannel(item, messages), runtimeChannel: item.channel || messages.find((message) => message.channel)?.channel || 'simulator', simulated: item.channel === 'simulator', deliveryErrors: delivery.active, deliveryErrorHistory: delivery.history, _content: messages.map((message) => message.text || '').join(' ') };
+      return { ...item, contact: normalizeContactForDashboard(contact, item.id), lastMessage: [...messages].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0], channel: displayChannel(item, messages), runtimeChannel: item.channel || messages.find((message) => message.channel)?.channel || 'simulator', simulated: item.channel === 'simulator', deliveryErrors: delivery.active, deliveryErrorHistory: delivery.history, _content: messages.map((message) => message.text || '').join(' ') };
     }).filter((item) => matchesConversationFilters(item, { q, channel, status, operator, tag, content: item._content })).map(({ _content, ...item }) => item).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     return send(res, 200, conversations);
   }
@@ -196,7 +196,7 @@ async function api(req, res, url) {
     const notes = state.notes.filter((item) => item.conversationId === conversation.id && item.tenantId === tenantId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const profile = conversationProfile(conversation, { messages, contact, notes, outbox, lead: state.leads.find((item) => item.conversationId === conversation.id && item.tenantId === tenantId) || null, alerts: state.alerts.filter((item) => item.tenantId === tenantId), feedback: state.feedback.filter((item) => item.tenantId === tenantId) });
     const customer = state.customers.find((item) => item.tenantId === tenantId && item.contactIds?.includes(conversation.contactId)) || null;
-    return send(res, 200, { ...conversation, channel: displayChannel(conversation, messages), runtimeChannel: conversation.channel || messages.find((item) => item.channel)?.channel || 'simulator', simulated: conversation.channel === 'simulator', contact, customerId: customer?.id || null, customer, messages, outbox, notes, lead: profile.lead, profile });
+    return send(res, 200, normalizeConversationDashboardResponse({ ...conversation, channel: displayChannel(conversation, messages), runtimeChannel: conversation.channel || messages.find((item) => item.channel)?.channel || 'simulator', simulated: conversation.channel === 'simulator', contact, customerId: customer?.id || null, customer, messages, outbox, notes, lead: profile.lead, profile }));
   }
   if (req.method === 'POST' && conversationMatch) {
     const { data } = await parseBody(req); const conversation = findConversation(state, conversationMatch[1]); if (!conversation) return send(res, 404, { error: 'not_found' });
