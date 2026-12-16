@@ -113,3 +113,34 @@ test('the real handoff regression stays conversational, resumes, and respects an
     fs.rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test('an authenticated WhatsApp event reaches the agent and outbox without external network calls', () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-whatsapp-flow-'));
+  const conversationsUrl = new URL('../src/core/conversations.js', import.meta.url).href;
+  const storeUrl = new URL('../src/store.js', import.meta.url).href;
+  const script = `
+    let requests = 0;
+    globalThis.fetch = async () => {
+      requests += 1;
+      return new Response(JSON.stringify({ messages: [{ id: 'wamid.synthetic.' + requests }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const { ingestInboundMessage, flushConversation } = await import(${JSON.stringify(conversationsUrl)});
+    const { loadState } = await import(${JSON.stringify(storeUrl)});
+    const inbound = ingestInboundMessage({ tenantId: 'horizon-fit', channel: 'whatsapp', externalUserId: 'AR.synthetic', phoneNumber: '5491100000001', bsuid: 'AR.synthetic', text: '¿Vos me estás tomando el pelo?', messageId: 'wamid.synthetic.inbound', securityContext: { authenticatedWebhook: true } });
+    await flushConversation(inbound.conversationId);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const state = loadState();
+    const outbound = state.messages.filter((item) => item.conversationId === inbound.conversationId && item.direction === 'outbound');
+    const outbox = state.outbox.filter((item) => item.conversationId === inbound.conversationId);
+    console.log(JSON.stringify({ inbound: true, outbound: outbound.length, outbox: outbox.length, messageStatus: outbound[0]?.status, outboxStatus: outbox[0]?.status, requests, handoff: state.conversations.find((item) => item.id === inbound.conversationId).humanState }));
+  `;
+  try {
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env: { ...process.env, AI_PROVIDER: 'mock', OPENAI_API_KEY: '', WHATSAPP_ACCESS_TOKEN: 'test-token', WHATSAPP_PHONE_NUMBER_ID: 'test-phone', WHATSAPP_AUTOREPLY_ENABLED: 'true', WHATSAPP_CONTROLLED_MODE: 'false', META_APP_SECRET: 'test-secret' }, encoding: 'utf8', timeout: 15_000 });
+    assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
+    const observed = JSON.parse(result.stdout.trim().split('\n').at(-1));
+    assert.deepEqual({ ...observed, requests: undefined }, { inbound: true, outbound: 1, outbox: 1, messageStatus: 'sent', outboxStatus: 'sent', requests: undefined, handoff: 'assistant' });
+    assert.ok(observed.requests >= 2, `expected typing and message calls, got ${observed.requests}`);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
