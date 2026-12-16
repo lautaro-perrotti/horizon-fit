@@ -214,6 +214,12 @@ list($token) = new_cart('200000');
 expect_shipping(quote('C', '1000', $token), 0, 0);
 $unrated = quote('B', '9999', $token);
 expect(array(), $unrated['shipping_rates'][0]['shipping_rates'] ?? array(), 'Unknown destination above threshold');
+expect_shipping(quote('C', '1000', $token), 0, 0);
+list($status, $cart) = store_request('cart/apply-coupon', array('code' => 'shipping-test-discount'), $token);
+expect(200, $status, 'Apply coupon');
+expect_shipping($cart, 530300, 111363);
+
+list($token) = new_cart('199999.99');
 $bahia = quote('B', '8000', $token);
 expect_shipping($bahia, 1313600, 275856);
 $corrientes = quote('W', '', $token);
@@ -224,10 +230,6 @@ $catamarca = quote('K', '', $token);
 expect_shipping($catamarca, 1313600, 275856);
 $wrong_province = quote('C', '1804', $token);
 expect(array(), $wrong_province['shipping_rates'][0]['shipping_rates'] ?? array(), 'GBA postcode entered as CABA');
-expect_shipping(quote('C', '1000', $token), 0, 0);
-list($status, $cart) = store_request('cart/apply-coupon', array('code' => 'shipping-test-discount'), $token);
-expect(200, $status, 'Apply coupon');
-expect_shipping($cart, 530300, 111363);
 
 list($token) = new_cart('40000');
 $local = quote('B', '1804', $token);
