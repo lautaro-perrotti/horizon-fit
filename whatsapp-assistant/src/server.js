@@ -24,6 +24,7 @@ import { commerceCatalogIntegrity, syncWooCommerceApi, syncWooFixtures, wooSyncS
 import { calculateShippingQuote, ensureShippingState, importShippingRules, shippingMetrics } from './core/shipping.js';
 import { runCommerceWorkflow, workflowCatalog } from './core/commerce-workflows.js';
 import { enqueueTelegramAlertInState, sendTelegramTest, startTelegramWorker, telegramStatus } from './notifications/telegram.js';
+import { recordKnowledgeHistory, validateKnowledgeInput } from './core/knowledge.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
@@ -235,7 +236,7 @@ async function api(req, res, url) {
     if (data.action === 'retry-delivery') { const messageId = String(data.messageId || ''); if (!messageId) return send(res, 400, { error: 'message_id_required' }); const result = await retryOutbound(messageId, { tenantId, conversationId: conversation.id }); return send(res, result.ok === false ? 404 : 200, result); }
     if (data.action === 'assign') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); item.assignedTo = data.operatorId || null; item.updatedAt = helpers.now(); current.audit.push({ id: helpers.id('audit'), tenantId, conversationId: conversation.id, action: 'assign', actor: data.operatorId || 'unassigned', createdAt: helpers.now() }); return item; }));
     if (data.action === 'add-tag' || data.action === 'remove-tag') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); const contact = current.contacts.find((entry) => entry.id === item.contactId); contact.tags ||= []; if (data.action === 'add-tag' && data.tag && !contact.tags.includes(data.tag)) contact.tags.push(String(data.tag).slice(0, 40)); if (data.action === 'remove-tag' && data.tag) contact.tags = contact.tags.filter((tag) => tag !== data.tag); return contact; }));
-    if (data.action === 'add-note') return send(res, 201, mutate((current) => { const note = { id: helpers.id('note'), tenantId, conversationId: conversation.id, author: data.author || 'Perkor Studio', text: String(data.text || '').trim().slice(0, 2000), createdAt: helpers.now() }; if (!note.text) return null; current.notes.push(note); return note; }));
+    if (data.action === 'add-note') return send(res, 201, mutate((current) => { const note = { id: helpers.id('note'), tenantId, conversationId: conversation.id, author: data.author || 'Administrador', text: String(data.text || '').trim().slice(0, 2000), createdAt: helpers.now() }; if (!note.text) return null; current.notes.push(note); return note; }));
     if (data.action === 'send') {
       const text = String(data.text || '').trim(); if (!text) return send(res, 400, { error: 'text_required' });
       const channel = conversation.channel || state.messages.find((message) => message.conversationId === conversation.id && message.channel)?.channel || 'simulator';
@@ -317,7 +318,7 @@ async function api(req, res, url) {
       if (data.action === 'unlink-identity') return unlinkIdentity(current, customer.id, data.channel, data.externalUserId, 'dashboard');
       if (data.action === 'add-tag' && data.tag) { customer.tags = [...new Set([...(customer.tags || []), String(data.tag).trim().slice(0, 40)])]; return customer; }
       if (data.action === 'remove-tag' && data.tag) { customer.tags = (customer.tags || []).filter((tag) => tag !== data.tag); return customer; }
-      if (data.action === 'add-note' && String(data.text || '').trim()) { current.notes.push({ id: helpers.id('note'), tenantId, customerId: customer.id, author: data.author || 'Perkor Studio', text: String(data.text).trim().slice(0, 2000), createdAt: helpers.now() }); return customerView(current, customer); }
+      if (data.action === 'add-note' && String(data.text || '').trim()) { current.notes.push({ id: helpers.id('note'), tenantId, customerId: customer.id, author: data.author || 'Administrador', text: String(data.text).trim().slice(0, 2000), createdAt: helpers.now() }); return customerView(current, customer); }
       if (data.action === 'create-lead') { const existing = current.leads.find((lead) => lead.tenantId === tenantId && lead.contactId && customer.contactIds?.includes(lead.contactId) && !['converted', 'lost'].includes(lead.status)); if (existing) return existing; const lead = { id: helpers.id('lead'), tenantId, customerId: customer.id, contactId: customer.contactIds?.[0] || null, conversationId: data.conversationId || null, channel: data.channel || null, products: Array.isArray(data.products) ? data.products.slice(0, 30) : [], categories: Array.isArray(data.categories) ? data.categories.slice(0, 20) : [], sizes: Array.isArray(data.sizes) ? data.sizes.slice(0, 10) : [], colors: Array.isArray(data.colors) ? data.colors.slice(0, 10) : [], intent: data.intent || 'interest', status: 'new', assignedTo: data.assignedTo || null, notes: String(data.notes || '').slice(0, 2000), createdAt: helpers.now(), updatedAt: helpers.now() }; current.leads.push(lead); current.crmEvents.push({ id: helpers.id('crm'), type: 'lead.created', tenantId, customerId: customer.id, leadId: lead.id, createdAt: helpers.now() }); return lead; }
       throw new Error('unsupported_customer_action');
     }));
@@ -457,10 +458,35 @@ async function api(req, res, url) {
     return result ? send(res, 200, result) : send(res, 404, { error: 'task_not_found' });
   }
   if (req.method === 'GET' && url.pathname === '/api/products') return send(res, 200, [...await searchStorefrontProducts('', { limit: 40, includeVariants: false }), ...state.products.filter((item) => item.tenantId === tenantId && item.source === 'dashboard')]);
-  if (req.method === 'GET' && url.pathname === '/api/operators') return send(res, 200, [{ id: 'perkor-admin', name: 'Perkor Studio', role: 'admin' }]);
+  if (req.method === 'GET' && url.pathname === '/api/operators') return send(res, 200, [{ id: 'perkor-admin', name: 'Administrador', role: 'admin' }]);
   if (req.method === 'POST' && url.pathname === '/api/products') { const { data } = await parseBody(req); return send(res, 201, mutate((current) => { const product = { id: helpers.id('prod'), tenantId, name: data.name, slug: data.slug || String(data.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'), category: data.category || 'General', price: Number(data.price || 0), currency: 'ARS', stockStatus: data.stockStatus || 'consultar', sizes: data.sizes || [], description: data.description || '', source: 'dashboard', url: data.url || '' }; current.products.push(product); return product; })); }
   if (req.method === 'GET' && url.pathname === '/api/knowledge') return send(res, 200, state.knowledge.filter((item) => item.tenantId === tenantId));
-  if (req.method === 'POST' && url.pathname === '/api/knowledge') { const { data } = await parseBody(req); return send(res, 201, mutate((current) => { const item = { id: helpers.id('kb'), tenantId, title: data.title, type: data.type || 'faq', status: 'published', content: data.content || '', updatedAt: helpers.now() }; current.knowledge.push(item); return item; })); }
+  if (req.method === 'POST' && url.pathname === '/api/knowledge') {
+    const { data } = await parseBody(req);
+    let input;
+    try { input = validateKnowledgeInput({ ...data, status: data.status || 'draft' }); } catch (error) { return send(res, 400, { error: error.message }); }
+    return send(res, 201, mutate((current) => { const item = { id: helpers.id('kb'), tenantId, ...input, updatedAt: helpers.now() }; current.knowledge.push(item); recordKnowledgeHistory(current, item, 'created'); current.audit ||= []; current.audit.push({ id: helpers.id('audit'), tenantId, action: 'knowledge_created', knowledgeId: item.id, actor: 'dashboard', createdAt: item.updatedAt }); return item; }));
+  }
+  const knowledgeMatch = url.pathname.match(/^\/api\/knowledge\/([^/]+)$/);
+  if (knowledgeMatch && req.method === 'GET') {
+    const item = state.knowledge.find((entry) => entry.id === knowledgeMatch[1] && entry.tenantId === tenantId);
+    return item ? send(res, 200, item) : send(res, 404, { error: 'knowledge_not_found' });
+  }
+  if (knowledgeMatch && req.method === 'PUT') {
+    const { data } = await parseBody(req);
+    const currentItem = state.knowledge.find((entry) => entry.id === knowledgeMatch[1] && entry.tenantId === tenantId);
+    if (!currentItem) return send(res, 404, { error: 'knowledge_not_found' });
+    if (data.updatedAt && data.updatedAt !== currentItem.updatedAt) return send(res, 409, { error: 'knowledge_conflict', current: currentItem });
+    let input;
+    try { input = validateKnowledgeInput(data, { partial: true }); } catch (error) { return send(res, 400, { error: error.message }); }
+    return send(res, 200, mutate((current) => { const item = current.knowledge.find((entry) => entry.id === knowledgeMatch[1] && entry.tenantId === tenantId); const previous = { ...item }; Object.assign(item, input, { updatedAt: helpers.now() }); recordKnowledgeHistory(current, item, 'updated'); current.audit ||= []; current.audit.push({ id: helpers.id('audit'), tenantId, action: 'knowledge_updated', knowledgeId: item.id, changed: Object.keys(input), actor: 'dashboard', createdAt: item.updatedAt }); return { ...item, previousUpdatedAt: previous.updatedAt }; }));
+  }
+  const knowledgeHistoryMatch = url.pathname.match(/^\/api\/knowledge\/([^/]+)\/history$/);
+  if (knowledgeHistoryMatch && req.method === 'GET') {
+    const item = state.knowledge.find((entry) => entry.id === knowledgeHistoryMatch[1] && entry.tenantId === tenantId);
+    if (!item) return send(res, 404, { error: 'knowledge_not_found' });
+    return send(res, 200, state.knowledgeHistory.filter((entry) => entry.tenantId === tenantId && entry.knowledgeId === item.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  }
   if (req.method === 'GET' && url.pathname === '/api/leads') {
     const q = String(url.searchParams.get('q') || '').toLowerCase(); const status = url.searchParams.get('status') || ''; const assignedTo = url.searchParams.get('operator') || '';
     return send(res, 200, state.leads.filter((item) => item.tenantId === tenantId).map((lead) => ({ ...lead, customer: state.customers.find((item) => item.id === lead.customerId) || state.customers.find((item) => item.contactIds?.includes(lead.contactId)), contact: state.contacts.find((item) => item.id === lead.contactId && item.tenantId === tenantId) })).filter((lead) => (!status || lead.status === status) && (!assignedTo || lead.assignedTo === assignedTo) && (!q || `${lead.contact?.name || ''} ${(lead.products || []).join(' ')} ${(lead.categories || []).join(' ')} ${lead.notes || ''}`.toLowerCase().includes(q))).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))));

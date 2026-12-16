@@ -167,6 +167,7 @@ function normalizeState(state) {
   state.audit ||= [];
   state.evidence ||= [];
   state.knowledge ||= [];
+  state.knowledgeHistory ||= [];
   state.integrations ||= {};
   for (const channel of ['whatsapp', 'instagram', 'messenger', 'webchat', 'simulator']) {
     const current = state.integrations[channel] || {};

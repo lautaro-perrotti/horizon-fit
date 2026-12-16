@@ -1,6 +1,6 @@
 # Horizon Fit · WhatsApp Assistant
 
-MVP funcional y reusable del asistente comercial de Perkor Studio. Vive en `whatsapp-assistant/` dentro del repositorio Horizon Fit y trata la marca como una configuración (`tenant`), no como una dependencia del core.
+MVP funcional y reusable de Horizon Fit Assistant OS. Vive en `whatsapp-assistant/` dentro del repositorio Horizon Fit y trata la marca como una configuración (`tenant`), no como una dependencia del core.
 
 ## Qué está implementado
 

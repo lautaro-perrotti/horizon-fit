@@ -1,5 +1,8 @@
 const API = '/api';
 const state = { view: 'overview', token: localStorage.getItem('hf_admin_token') || '', authMode: 'legacy_token', authenticated: false, authUser: null, conversations: [], selectedId: 'conv_sofia', selectedConversation: null, manualDrafts: {}, messageView: { conversationId: '', stickToBottom: true, scrollTop: 0, messageCount: 0, unread: 0, forceScroll: false }, customers: [], selectedCustomerId: '', selectedCustomer: null, products: [], knowledge: [], leads: [], opportunities: [], selectedOpportunityId: '', selectedOpportunity: null, tasks: [], commercialMetrics: null, automations: [], automationExecutions: [], automationMetrics: null, automationJobs: [], messageTemplates: [], automationTestResult: null, semanticCatalog: [], semanticMetrics: null, semanticSynonyms: [], selectedSemanticId: '', selectedSemantic: null, commerceSync: null, commerceIntegrity: null, shippingRules: [], shippingMetrics: null, commerceWorkflows: [], commerceExecutions: [], selectedCommerceExecution: null, settings: null, settingsHistory: [], playgroundScenarios: [], alerts: [], feedback: [], playground: { sessionId: `playground:${Date.now()}`, name: 'Cliente de prueba', channel: 'whatsapp', messages: [] }, overview: null, whatsapp: null, channels: [], operators: [], telegram: null, search: '', channelFilter: '', statusFilter: '', operatorFilter: '', tagFilter: '', customerSearch: '', semanticSearch: '', semanticCategory: '', semanticFamily: '', semanticStatus: '', opportunityFilters: { stage: '', channel: '', operator: '', priority: '', product: '', from: '', to: '' }, taskFilter: 'open' };
+state.selectedKnowledge = null;
+state.knowledgeDraft = null;
+state.knowledgeDirty = false;
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value = '') => String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
@@ -145,7 +148,15 @@ function inboxView() {
     <aside class="context-pane">${c ? `<div class="context-section profile"><div class="avatar">${first}</div><strong>${esc(c.contact?.name || 'Contacto')}</strong><span>${esc(c.contact?.phone || 'Sin teléfono')}</span></div><div class="context-section"><h3 class="context-title">Estado</h3><div class="switch-row"><span>Asistente activo</span><button class="switch ${c.assistantEnabled ? 'on' : ''}" id="assistant-switch"><i></i></button></div><div class="detail-row"><span>Modo</span><strong>${c.humanState === 'pending' ? 'Pendiente de humano' : c.humanState === 'human' ? 'Operador' : 'Automático'}</strong></div><div class="detail-row"><span>Última interacción</span><strong>${fmtDate(c.updatedAt)}</strong></div></div><div class="context-section"><h3 class="context-title">Resumen de memoria</h3><p class="muted" style="font-size:11px;line-height:1.55;margin:0">${esc(c.summary || 'El asistente todavía no generó un resumen.')}</p></div><div class="context-section"><h3 class="context-title">Acciones</h3><div class="stack"><button class="button secondary" id="takeover-button">Tomar conversación</button><button class="button lime" id="reactivate-button">Reactivar asistente</button></div></div>` : ''}</aside></section>`;
 }
 
-function knowledgeView() { return `${shell('Base de conocimiento', 'Información que el asistente puede usar y citar sin inventar.', '<button class="button lime" id="add-kb">＋ Agregar entrada</button>')}<section class="table-surface"><table class="data-table"><thead><tr><th>Entrada</th><th>Tipo</th><th>Estado</th><th>Actualizado</th></tr></thead><tbody>${state.knowledge.map((item) => `<tr><td><strong>${esc(item.title)}</strong><br><span class="muted">${esc(item.content.slice(0, 95))}…</span></td><td>${esc(item.type)}</td><td><span class="tag green">Publicado</span></td><td class="mono muted">${fmtDate(item.updatedAt)}</td></tr>`).join('')}</tbody></table></section>`; }
+function knowledgeView() {
+  const selected = state.selectedKnowledge;
+  const draft = selected ? (state.knowledgeDraft || selected) : null;
+  const statusLabel = { draft: 'Borrador', published: 'Publicado', archived: 'Archivado' };
+  const statusClass = { draft: 'orange', published: 'green', archived: '' };
+  const rows = state.knowledge.map((item) => `<tr class="knowledge-row" data-knowledge-id="${esc(item.id)}" tabindex="0" role="button"><td><strong>${esc(item.title)}</strong><br><span class="muted">${esc(String(item.content || '').slice(0, 95))}${String(item.content || '').length > 95 ? '…' : ''}</span></td><td>${esc(item.type)}</td><td><span class="tag ${statusClass[item.status] || ''}">${esc(statusLabel[item.status] || item.status || 'Borrador')}</span></td><td class="mono muted">${fmtDate(item.updatedAt)}</td></tr>`).join('');
+  const editor = draft ? `<section class="surface knowledge-editor" id="knowledge-editor"><div class="surface-header"><div><h2 class="surface-title">${draft.id ? 'Editar entrada' : 'Nueva entrada'}</h2><p class="surface-note">Los borradores quedan fuera del conocimiento que usa el asistente.</p></div><button class="button secondary" id="knowledge-close" type="button">Cerrar</button></div><div class="form-grid"><div class="field full"><label for="knowledge-title">Título</label><input id="knowledge-title" value="${esc(draft.title || '')}" maxlength="240" /></div><div class="field"><label for="knowledge-type">Tipo</label><select id="knowledge-type"><option value="faq" ${draft.type === 'faq' ? 'selected' : ''}>FAQ</option><option value="policy" ${draft.type === 'policy' ? 'selected' : ''}>Política</option><option value="business" ${draft.type === 'business' ? 'selected' : ''}>Negocio</option><option value="product" ${draft.type === 'product' ? 'selected' : ''}>Producto</option><option value="shipping" ${draft.type === 'shipping' ? 'selected' : ''}>Envíos</option><option value="other" ${draft.type === 'other' ? 'selected' : ''}>Otro</option></select></div><div class="field"><label for="knowledge-status">Estado</label><select id="knowledge-status"><option value="draft" ${draft.status === 'draft' ? 'selected' : ''}>Borrador</option><option value="published" ${draft.status === 'published' ? 'selected' : ''}>Publicado</option><option value="archived" ${draft.status === 'archived' ? 'selected' : ''}>Archivado</option></select></div><div class="field full"><label for="knowledge-content">Contenido aprobado</label><textarea id="knowledge-content" maxlength="20000">${esc(draft.content || '')}</textarea></div></div><div class="form-actions"><span class="muted knowledge-dirty-state">${state.knowledgeDirty ? 'Cambios sin guardar' : `Última actualización: ${fmtDate(draft.updatedAt)}`}</span><button class="button secondary" id="knowledge-cancel" type="button">Cancelar</button><button class="button lime" id="knowledge-save" type="button">Guardar</button></div></section>` : '';
+  return `${shell('Base de conocimiento', 'Información editable que el asistente puede usar y citar sin inventar.', '<button class="button lime" id="add-kb">＋ Agregar entrada</button>')}<section class="table-surface"><table class="data-table"><thead><tr><th>Entrada</th><th>Tipo</th><th>Estado</th><th>Actualizado</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="empty-state">Todavía no hay entradas.</td></tr>'}</tbody></table></section>${editor}`;
+}
 
 function leadsView() { return `${shell('Leads', 'Intereses detectados por el asistente y listos para seguimiento.', '<button class="button secondary" id="export-leads">↓ Exportar CSV</button>')}<section class="table-surface"><table class="data-table"><thead><tr><th>Contacto</th><th>Productos de interés</th><th>Estado</th><th>Notas</th><th>Última actualización</th></tr></thead><tbody>${state.leads.map((lead) => `<tr><td><strong>${esc(lead.contact?.name || 'Sin nombre')}</strong><br><span class="muted">${esc(lead.contact?.phone || '')}</span></td><td>${(lead.products || []).map((product) => `<span class="tag">${esc(product)}</span>`).join(' ') || '—'}</td><td><span class="tag ${lead.status === 'qualified' ? 'green' : 'orange'}">${esc(lead.status)}</span></td><td>${esc(lead.notes || '—')}</td><td class="mono muted">${fmtDate(lead.updatedAt)}</td></tr>`).join('')}</tbody></table></section>`; }
 
@@ -504,7 +515,52 @@ async function sendPlayground() {
     }
   }
 }
-async function addKnowledge() { const title = prompt('Título de la entrada'); if (!title) return; const content = prompt('Contenido que puede usar el asistente'); if (!content) return; await api('/knowledge', { method: 'POST', body: JSON.stringify({ title, content, type: 'faq' }) }); await refresh(); setView('knowledge'); toast('Entrada publicada'); }
+async function loadKnowledgeEntry(id) {
+  try {
+    state.selectedKnowledge = await api(`/knowledge/${encodeURIComponent(id)}`);
+    state.knowledgeDraft = null;
+    state.knowledgeDirty = false;
+    render();
+    $('#knowledge-title')?.focus();
+  } catch (error) { toast(`No se pudo abrir la entrada: ${error.message}`); }
+}
+
+function readKnowledgeEditor() {
+  if (!$('#knowledge-editor')) return null;
+  return { title: $('#knowledge-title')?.value || '', type: $('#knowledge-type')?.value || 'faq', status: $('#knowledge-status')?.value || 'draft', content: $('#knowledge-content')?.value || '' };
+}
+
+async function saveKnowledgeEntry() {
+  const payload = readKnowledgeEditor();
+  if (!payload) return;
+  const isNew = !state.selectedKnowledge?.id;
+  if (!payload.title.trim() || !payload.content.trim()) return toast('Completá el título y el contenido');
+  try {
+    const result = await api(isNew ? '/knowledge' : `/knowledge/${encodeURIComponent(state.selectedKnowledge.id)}`, { method: isNew ? 'POST' : 'PUT', body: JSON.stringify(isNew ? payload : { ...payload, updatedAt: state.selectedKnowledge.updatedAt }) });
+    state.knowledge = await api('/knowledge');
+    state.selectedKnowledge = result;
+    state.knowledgeDraft = null;
+    state.knowledgeDirty = false;
+    render();
+    toast(isNew ? 'Entrada guardada' : 'Entrada actualizada');
+  } catch (error) {
+    if (error.message === 'knowledge_conflict') toast('La entrada cambió en otra sesión. Recargá y revisá antes de guardar');
+    else toast(`No se pudo guardar: ${error.message}`);
+  }
+}
+
+function captureKnowledgeEditor() {
+  if (!state.knowledgeDirty || !$('#knowledge-editor')) return;
+  state.knowledgeDraft = { ...(state.selectedKnowledge || { id: null, status: 'draft', type: 'faq' }), ...readKnowledgeEditor() };
+}
+
+async function addKnowledge() {
+  state.selectedKnowledge = { id: null, tenantId: '', title: '', type: 'faq', status: 'draft', content: '', updatedAt: null };
+  state.knowledgeDraft = null;
+  state.knowledgeDirty = false;
+  setView('knowledge');
+  setTimeout(() => $('#knowledge-title')?.focus(), 0);
+}
 function exportLeads() { const rows = [['Contacto', 'Teléfono', 'Estado', 'Productos', 'Notas'], ...state.leads.map((lead) => [lead.contact?.name, lead.contact?.phone, lead.status, (lead.products || []).join(' | '), lead.notes])]; const csv = rows.map((row) => row.map((cell) => `"${String(cell || '').replaceAll('"', '""')}"`).join(',')).join('\n'); const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'horizon-fit-leads.csv'; link.click(); toast('Exportación descargada'); }
 function collectSettings() {
   const data = {}; ['assistantName', 'identity', 'personality', 'instructions', 'businessHours', 'handoffRules', 'tone', 'formality', 'responseLength', 'emojiUsage', 'vocabulary', 'ambiguityHandling', 'recommendationCriteria', 'outOfContext', 'humanHandoff', 'errorHandling', 'brandContext'].forEach((key) => { const el = $(`#setting-${key}`); if (el) data[key] = el.value; });
@@ -565,6 +621,11 @@ document.addEventListener('click', async (event) => {
   if (restoreButton) { try { state.settings = await api('/settings/restore', { method: 'POST', body: JSON.stringify({ versionId: restoreButton.dataset.restoreSettings }) }); state.settingsHistory = await api('/settings/history'); render(); toast('Versión restaurada y activada'); } catch (error) { toast(error.message); } return; }
   const semanticProduct = event.target.closest('[data-semantic-id]');
   if (semanticProduct) { state.selectedSemanticId = semanticProduct.dataset.semanticId; state.selectedSemantic = await api(`/semantic-catalog/${encodeURIComponent(state.selectedSemanticId)}`).catch(() => null); render(); return; }
+  const knowledgeRow = event.target.closest('[data-knowledge-id]');
+  if (knowledgeRow) { await loadKnowledgeEntry(knowledgeRow.dataset.knowledgeId); return; }
+  if (event.target.id === 'knowledge-save') { await saveKnowledgeEntry(); return; }
+  if (event.target.id === 'knowledge-cancel') { state.knowledgeDraft = null; state.knowledgeDirty = false; render(); return; }
+  if (event.target.id === 'knowledge-close') { state.selectedKnowledge = null; state.knowledgeDraft = null; state.knowledgeDirty = false; render(); return; }
   const viewButton = event.target.closest('[data-view]');
   if (viewButton) {
     event.preventDefault();
@@ -610,12 +671,32 @@ document.addEventListener('click', async (event) => {
   try { const result = await api(`/channels/${encodeURIComponent(button.dataset.channelId)}`, { method: 'POST', body: JSON.stringify({ action: button.dataset.channelAction }) }); toast(result.ok === false ? (result.error || 'No se pudo comprobar') : 'Integración actualizada'); await refresh(); } catch (error) { toast(error.message); } finally { button.disabled = false; }
 });
 
+document.addEventListener('input', (event) => {
+  if (!event.target.closest('#knowledge-editor')) return;
+  state.knowledgeDirty = true;
+  state.knowledgeDraft = { ...(state.selectedKnowledge || {}), ...readKnowledgeEditor() };
+  const label = document.querySelector('.knowledge-dirty-state');
+  if (label) label.textContent = 'Cambios sin guardar';
+});
+
+document.addEventListener('keydown', async (event) => {
+  const row = event.target.closest?.('[data-knowledge-id]');
+  if (row && event.key === 'Enter') { event.preventDefault(); await loadKnowledgeEntry(row.dataset.knowledgeId); }
+});
+
+window.addEventListener('beforeunload', (event) => {
+  if (!state.knowledgeDirty) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
 function dashboardEditorFocused() {
   const active = document.activeElement;
   return Boolean(active && active !== document.body && active.matches?.('input, textarea, select, [contenteditable="true"]'));
 }
 
 function captureDashboardEditor() {
+  captureKnowledgeEditor();
   const active = document.activeElement;
   if (!active?.id || !active.matches?.('input, textarea, [contenteditable="true"]')) {
     window.__hfFocusedEditor = null;
@@ -705,7 +786,7 @@ document.addEventListener('change', async (event) => {
 function enhancedInboxView() {
   const c = state.selectedConversation;
   const first = (c?.contact?.name || '?').split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase();
-  const operators = [{ id: 'perkor-admin', name: 'Perkor Studio' }];
+  const operators = [{ id: 'perkor-admin', name: 'Administrador' }];
   const notes = c?.notes || [];
   const technical = c?.technicalError ? `<div class="sim-note" style="margin:10px 14px;background:#fff0e6;border-color:#f2d2bc;color:#8e5b37"><strong>Error técnico ${esc(c.technicalError.kind || '')}</strong>${c.technicalError.message ? ` · ${esc(c.technicalError.message)}` : ''}<br><span>El asistente permanece activo; los fallos de infraestructura no derivan automáticamente a una persona.</span></div>` : '';
   const original = `${shell('Bandeja de conversaciones', 'Atendé WhatsApp, Instagram, Messenger y Webchat desde una vista propia.', '<button class="button secondary" id="simulate-new">＋ Simular mensaje</button>')}<section class="inbox-layout"><div class="conversation-list"><div class="inbox-pane-title"><h2>Conversaciones</h2><span class="count-label">${state.conversations.length} activas</span></div><div class="conversation-search"><input id="conversation-search" value="${esc(state.search)}" placeholder="Buscar contacto o mensaje…" /><select id="channel-filter" style="width:100%;height:30px;margin-top:7px;border:1px solid var(--line);border-radius:7px;padding:0 8px;font-size:10px;background:#fff"><option value="">Todos los canales</option>${state.channels.filter((channel) => channel.id !== 'simulator').map((channel) => `<option value="${channel.id}" ${state.channelFilter === channel.id ? 'selected' : ''}>${esc(channel.label)}</option>`).join('')}<option value="simulator" ${state.channelFilter === 'simulator' ? 'selected' : ''}>Simulador</option></select></div><div id="conversation-list-items">${state.conversations.map(conversationRow).join('')}</div></div><div class="message-pane">${c ? technical + `<div class="conversation-header"><div class="contact-heading"><div class="avatar">${first}</div><div><strong>${esc(c.contact?.name || 'Contacto')}</strong><span>${esc(channelLabel(c.channel))} · ${esc(c.contact?.phone || c.externalUserId || 'Identidad externa')} · ${c.assistantEnabled ? 'Asistente activo' : 'Atención humana'}</span></div></div><div class="message-tools"><button class="icon-button" title="Marcar leído">✓</button><button class="icon-button" id="handoff-button" title="Derivar">↗</button></div></div><div class="messages" id="messages">${c.messages.length ? '<div class="date-divider">HOY</div>' + c.messages.map(messageBubble).join('') : '<div class="empty-state">Todavía no hay mensajes en esta conversación.</div>'}</div><div class="composer"><textarea id="manual-message" placeholder="Escribí una respuesta manual…"></textarea><button class="button" id="send-manual">Enviar</button></div>` : '<div class="empty-state">Elegí una conversación</div>'}</div><aside class="context-pane">${c ? `<div class="context-section profile"><div class="avatar">${first}</div><strong>${esc(c.contact?.name || 'Contacto')}</strong><span>${esc(c.contact?.phone || c.externalUserId || 'Sin identificación')}</span></div><div class="context-section"><h3 class="context-title">Estado</h3><div class="switch-row"><span>Asistente activo</span><button class="switch ${c.assistantEnabled ? 'on' : ''}" id="assistant-switch"><i></i></button></div><div class="detail-row"><span>Canal</span><strong>${esc(channelLabel(c.channel))}</strong></div><div class="detail-row"><span>Asignado</span><select id="assignment-select" style="max-width:130px"><option value="">Sin asignar</option>${operators.map((operator) => `<option value="${operator.id}" ${c.assignedTo === operator.id ? 'selected' : ''}>${esc(operator.name)}</option>`).join('')}</select></div></div><div class="context-section"><h3 class="context-title">Etiquetas</h3><div class="bubble-tools">${(c.contact?.tags || []).map((tag) => `<button class="tool-chip" data-tag-remove="${esc(tag)}">${esc(tag)} ×</button>`).join('')}</div><div style="display:flex;gap:6px;margin-top:9px"><input id="tag-input" placeholder="Nueva etiqueta" style="min-width:0;flex:1" /><button class="button secondary" id="add-tag">Agregar</button></div></div><div class="context-section"><h3 class="context-title">Notas internas</h3><div class="stack">${notes.slice(-4).map((note) => `<div class="sim-note"><strong>${esc(note.author)}</strong><br>${esc(note.text)}<br><small>${fmtDate(note.createdAt)}</small></div>`).join('') || '<span class="muted" style="font-size:11px">Todavía no hay notas.</span>'}</div><textarea id="note-input" placeholder="Agregar una nota visible solo para el equipo…" style="margin-top:9px"></textarea><button class="button secondary" id="add-note" style="margin-top:7px">Guardar nota</button></div><div class="context-section"><h3 class="context-title">Acciones</h3><div class="stack"><button class="button secondary" id="takeover-button">Tomar conversación</button><button class="button lime" id="reactivate-button">Reactivar asistente</button></div></div>` : ''}</aside></section>`;

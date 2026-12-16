@@ -1,4 +1,4 @@
-/* Horizon Fit / Perkor Studio webchat adapter. Contract compatible with chatbot-starter. */
+/* Horizon Fit webchat adapter. Contract compatible with chatbot-starter. */
 (function () {
   const script = document.currentScript;
   if (!script) return;

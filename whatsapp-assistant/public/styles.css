@@ -29,3 +29,4 @@
 .new-messages-indicator{position:absolute;right:18px;bottom:68px;z-index:2;border:1px solid #c5d990;border-radius:999px;background:var(--lime);color:var(--ink);padding:8px 12px;font-size:10px;font-weight:800;box-shadow:0 7px 20px rgba(23,25,24,.14)}
 .new-messages-indicator[hidden]{display:none}
 @media(max-width:760px){.main:has(.inbox-layout){height:auto;min-height:100vh;overflow:visible}.inbox-layout{height:auto;min-height:auto}.message-pane{height:auto;min-height:520px}.messages{min-height:360px;max-height:calc(100vh - 320px)}.context-pane{overflow:visible}}
+.knowledge-row{cursor:pointer;transition:background .15s}.knowledge-row:hover,.knowledge-row:focus{background:#eef3e5;outline:none}.knowledge-editor{margin-top:18px}.knowledge-editor .surface-header{align-items:center}.knowledge-dirty-state{margin-right:auto;font-size:10px}

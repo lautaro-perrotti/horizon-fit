@@ -44,7 +44,7 @@ La última ejecución observada de la suite terminó con 98 pruebas aprobadas y 
 - WooCommerce real requiere URL y credenciales; el catálogo local puede estar desactualizado.
 - El almacenamiento es un archivo JSON local, no PostgreSQL ni un store distribuido.
 - Vercel no contiene el backend Node: vercel.json sirve el frontend y reenvía /api al backend de https://whatsapp.horizonfit.com.ar.
-- No hay roles reales por operador: /api/operators devuelve un operador fijo de Perkor Studio.
+- No hay roles reales por operador: /api/operators devuelve un operador administrativo fijo de Horizon Fit.
 - Instagram y Messenger tienen adapters, pero no configuración ni verificación real.
 - No hay motor propio de tarifas de envío; las tarifas son conocimiento/política salvo que el checkout externo las calcule.
 - Media/audio/documentos y procesamiento multimodal no están demostrados como flujo completo.
