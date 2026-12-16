@@ -41,6 +41,9 @@ function hf_commerce_transter_net_rates() {
         'gba_a' => 8477,
         'gba_b' => 13500,
         'gba_c' => 14950,
+        // Known GBA postcodes without a verified ring assignment use the
+        // commercial GBA C fallback, without pretending they are GBA C.
+        'gba_c_fallback' => 14950,
         'ba_interior' => 12000,
         'local' => 8360,
         'regional' => 10667,
@@ -91,6 +94,7 @@ function hf_commerce_transter_postal_zones() {
     }
 
     $index = array();
+    $candidates = array();
     $province_defaults = array();
     $ambiguous = array();
     $found_zones = array();
@@ -100,7 +104,7 @@ function hf_commerce_transter_postal_zones() {
         $province = $row['province'] ?? null;
         $zone = $row['zone'] ?? null;
         $is_caba = $zone === 'caba';
-        $is_gba = in_array($zone, array('gba_a', 'gba_b', 'gba_c'), true);
+        $is_gba = in_array($zone, array('gba_a', 'gba_b', 'gba_c', 'gba_c_fallback'), true);
         $is_global = $province === '*';
         $is_province_only = ($row['province_only'] ?? false) === true;
         if ($is_province_only) {
@@ -137,26 +141,33 @@ function hf_commerce_transter_postal_zones() {
                 return $zones;
             }
             $index_province = $is_global ? '*' : $province;
-            if (isset($ambiguous[$index_province][$postcode])) {
-            // A previously detected CP4 conflict must not become a usable
-            // fallback through a later duplicate row.
+            if (! isset($candidates[$index_province][$postcode])) {
+                $candidates[$index_province][$postcode] = array();
+            }
+            if (! in_array($zone, $candidates[$index_province][$postcode], true)) {
+                $candidates[$index_province][$postcode][] = $zone;
+            }
+            $found_zones[$zone] = true;
+        }
+    }
+
+    foreach ($candidates as $index_province => $postcode_candidates) {
+        foreach ($postcode_candidates as $postcode => $candidate_zones) {
+            if (count($candidate_zones) === 1) {
+                $index[$index_province][$postcode] = $candidate_zones[0];
                 continue;
             }
-            if (isset($index[$index_province][$postcode]) && $index[$index_province][$postcode] !== $zone) {
-            // A four-digit CP can cover more than one GBA subzone. Do not
-            // guess: remove its CP4 fallback and require an exact CPA row.
-                $is_cp4 = preg_match('/^[1-9][0-9]{3}$/D', $postcode) === 1;
-                $existing_is_gba = in_array($index[$index_province][$postcode], array('gba_a', 'gba_b', 'gba_c'), true);
-                if ($is_cp4 && $is_gba && $existing_is_gba) {
-                    unset($index[$index_province][$postcode]);
-                    $ambiguous[$index_province][$postcode] = true;
-                    continue;
+            $all_gba = true;
+            foreach ($candidate_zones as $candidate_zone) {
+                if (! in_array($candidate_zone, array('gba_a', 'gba_b', 'gba_c', 'gba_c_fallback', 'ba_interior'), true)) {
+                    $all_gba = false;
+                    break;
                 }
+            }
+            if (! $all_gba) {
                 return $zones;
             }
-
-            $index[$index_province][$postcode] = $zone;
-            $found_zones[$zone] = true;
+            $ambiguous[$index_province][$postcode] = $candidate_zones;
         }
     }
 
@@ -171,6 +182,7 @@ function hf_commerce_transter_postal_zones() {
         if ($complete) {
             $zones = array(
                 'postal' => $index,
+                'candidates' => $candidates,
                 'province_defaults' => $province_defaults,
                 'ambiguous' => $ambiguous,
             );
@@ -206,18 +218,26 @@ function hf_commerce_transter_quote($destination) {
         $zone = 'caba';
     } elseif ($province === 'B') {
         $cp4 = strlen($postcode) === 4 ? $postcode : substr($postcode, 1, 4);
-        if (isset($zones['ambiguous']['B'][$cp4]) && strlen($postcode) === 4) {
-            return null;
-        }
         $postal = $zones['postal'];
-        // Use only an explicit GBA or interior assignment. An unclassified
-        // postcode may still belong to GBA and cannot be priced as interior.
-        // National postal categories do not override this provincial rule.
-        $mapped_zone = $postal[$province][$postcode]
-            ?? $postal[$province][$cp4]
-            ?? null;
-        $zone = in_array($mapped_zone, array('gba_a', 'gba_b', 'gba_c', 'ba_interior'), true)
-            ? $mapped_zone : null;
+        // An exact CPA assignment wins over its four-digit CP. Otherwise,
+        // average all verified GBA ring candidates for a shared CP. A known
+        // GBA fallback is priced as GBA C without claiming a ring assignment.
+        $mapped_zone = strlen($postcode) > 4
+            ? ($postal[$province][$postcode] ?? null)
+            : null;
+        $candidate_zones = $mapped_zone !== null
+            ? array($mapped_zone)
+            : ($zones['candidates'][$province][$cp4] ?? array());
+        if ($candidate_zones === array()) {
+            // A syntactically valid Buenos Aires CP is still a shippable
+            // destination. Use the commercial GBA C fallback without
+            // claiming that the postcode belongs to that ring.
+            $zone = 'gba_c_fallback';
+        } elseif (count($candidate_zones) === 1) {
+            $zone = $candidate_zones[0];
+        } else {
+            $zone = $candidate_zones;
+        }
     } else {
         // For provinces outside CABA/Buenos Aires the source tariff table
         // overlaps categories. Use the lowest configured tariff by province;
@@ -229,7 +249,12 @@ function hf_commerce_transter_quote($destination) {
     }
 
     $tax_rates = WC_Tax::get_shipping_tax_rates();
-    $cost = hf_commerce_transter_net_rates()[$zone];
+    $rates = hf_commerce_transter_net_rates();
+    $cost = is_array($zone)
+        ? array_sum(array_map(static function ($candidate) use ($rates) {
+            return $rates[$candidate];
+        }, $zone)) / count($zone)
+        : $rates[$zone];
     $taxes = WC_Tax::calc_shipping_tax($cost, $tax_rates);
     if (array_sum($taxes) <= 0) {
         return null;
@@ -239,27 +264,16 @@ function hf_commerce_transter_quote($destination) {
 }
 
 function hf_commerce_transter_requires_cpa($destination) {
-    if (strtoupper(trim((string) ($destination['country'] ?? ''))) !== 'AR'
-        || strtoupper(trim((string) ($destination['state'] ?? ''))) !== 'B') {
-        return false;
-    }
-    $postcode = hf_commerce_transter_postcode('B', (string) ($destination['postcode'] ?? ''));
-    $zones = hf_commerce_transter_postal_zones();
-    return strlen($postcode) === 4 && isset($zones['ambiguous']['B'][$postcode]);
+    // Shared GBA CPs are priced from the arithmetic mean of their verified
+    // candidate rings. Keep this extension for backwards compatibility, but
+    // never require a CPA merely because a CP has multiple candidates.
+    return false;
 }
 
 function hf_commerce_transter_unmapped_ba_postcode($destination) {
-    if (strtoupper(trim((string) ($destination['country'] ?? ''))) !== 'AR'
-        || strtoupper(trim((string) ($destination['state'] ?? ''))) !== 'B') {
-        return false;
-    }
-    $postcode = hf_commerce_transter_postcode('B', (string) ($destination['postcode'] ?? ''));
-    if ($postcode === '' || hf_commerce_transter_requires_cpa($destination)) {
-        return false;
-    }
-    $zones = hf_commerce_transter_postal_zones();
-    $cp4 = strlen($postcode) === 4 ? $postcode : substr($postcode, 1, 4);
-    return ! isset($zones['postal']['B'][$postcode]) && ! isset($zones['postal']['B'][$cp4]);
+    // Valid Buenos Aires postcodes use the explicit GBA C commercial fallback
+    // when the carrier map has no category, so they are never blocked here.
+    return false;
 }
 
 function hf_commerce_transter_shipping_packages($packages) {

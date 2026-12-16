@@ -195,5 +195,6 @@
   {"province":"J","zone":"nacional_2","province_only":true},
   {"province":"Z","zone":"nacional_2","province_only":true},
   {"province":"V","zone":"nacional_2","province_only":true},
-  {"province":"T","zone":"nacional_2","province_only":true}
+  {"province":"T","zone":"nacional_2","province_only":true},
+  {"province":"B","postcodes":["1731","1735","1737","1741","1755","1759","1765","1768","1770","1772","1778","1980","1981","1982","1983","1985","1986","2763","2764","2801","2802","2805","2806","2808","2812","2813","2814","2815","6601","6608","6703","6712","7130","7220","7223","7226","7228","7247"],"zone":"gba_c_fallback"}
 ]

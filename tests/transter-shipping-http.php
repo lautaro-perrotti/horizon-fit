@@ -151,7 +151,8 @@ function expect_shipping($cart, $net, $tax) {
 // Synthetic assignments exercise resolution and precedence. They are not a carrier table.
 $postal_zones = array(
     array('province' => 'C', 'postcode' => '1000', 'zone' => 'caba'),
-    array('province' => 'B', 'postcode' => '1804', 'zone' => 'ba_interior'),
+    array('province' => 'B', 'postcode' => '1804', 'zone' => 'gba_b'),
+    array('province' => 'B', 'postcode' => '1804', 'zone' => 'gba_c'),
     array('province' => 'B', 'postcode' => '1814', 'zone' => 'ba_interior'),
     array('province' => 'B', 'postcode' => 'B1814ABC', 'zone' => 'ba_interior'),
     array('province' => 'B', 'postcode' => '1708', 'zone' => 'gba_a'),
@@ -160,6 +161,16 @@ $postal_zones = array(
     array('province' => 'B', 'postcode' => '1878', 'zone' => 'gba_b'),
     array('province' => 'B', 'postcode' => '2341', 'zone' => 'ba_interior'),
     array('province' => 'B', 'postcode' => '8000', 'zone' => 'ba_interior'),
+    array('province' => 'B', 'postcode' => '1755', 'zone' => 'gba_c_fallback'),
+    array('province' => 'B', 'postcode' => '1601', 'zone' => 'gba_a'),
+    array('province' => 'B', 'postcode' => '1601', 'zone' => 'gba_c'),
+    array('province' => 'B', 'postcode' => '1603', 'zone' => 'gba_a'),
+    array('province' => 'B', 'postcode' => '1603', 'zone' => 'ba_interior'),
+    array('province' => 'B', 'postcode' => '1605', 'zone' => 'gba_a'),
+    array('province' => 'B', 'postcode' => '1605', 'zone' => 'gba_b'),
+    array('province' => 'B', 'postcode' => '1607', 'zone' => 'gba_a'),
+    array('province' => 'B', 'postcode' => '1607', 'zone' => 'gba_b'),
+    array('province' => 'B', 'postcode' => '1607', 'zone' => 'gba_c'),
     array('province' => 'S', 'postcode' => '2341', 'zone' => 'nacional_2'),
     array('province' => '*', 'postcodes' => array('1625'), 'zone' => 'regional'),
     array('province' => '*', 'postcodes' => array('2139'), 'zone' => 'nacional_1'),
@@ -187,7 +198,7 @@ expect_shipping($caba, 530300, 111363);
 expect_shipping(quote('C', '', $token), 530300, 111363);
 expect_shipping(quote('C', '1425', $token), 530300, 111363);
 foreach (array(
-    array('B', '1804', 1200000, 252000),
+    array('B', '1804', 1422500, 298725),
     array('B', '1814', 1200000, 252000),
     array('B', 'B1814ABC', 1200000, 252000),
     array('B', '1708', 847700, 178017),
@@ -213,8 +224,9 @@ list($token) = new_cart('199999.99');
 expect_shipping(quote('C', '1000', $token), 530300, 111363);
 list($token) = new_cart('200000');
 expect_shipping(quote('C', '1000', $token), 0, 0);
-$unrated = quote('B', '9999', $token);
-expect(array(), $unrated['shipping_rates'][0]['shipping_rates'] ?? array(), 'Unknown destination above threshold');
+list($fallback_token) = new_cart('199999.99');
+$unrated = quote('B', '9999', $fallback_token);
+expect_shipping($unrated, 1495000, 313950);
 expect_shipping(quote('C', '1000', $token), 0, 0);
 list($status, $cart) = store_request('cart/apply-coupon', array('code' => 'shipping-test-discount'), $token);
 expect(200, $status, 'Apply coupon');
@@ -223,6 +235,12 @@ expect_shipping($cart, 530300, 111363);
 list($token) = new_cart('199999.99');
 $bahia = quote('B', '8000', $token);
 expect_shipping($bahia, 1200000, 252000);
+$fallback_gba = quote('B', '1755', $token);
+expect_shipping($fallback_gba, 1495000, 313950);
+expect_shipping(quote('B', '1601', $token), 1171350, 245984);
+expect_shipping(quote('B', '1603', $token), 1023850, 215009);
+expect_shipping(quote('B', '1605', $token), 1098850, 230759);
+expect_shipping(quote('B', '1607', $token), 1230900, 258489);
 $corrientes = quote('W', '', $token);
 expect_shipping($corrientes, 1066700, 224007);
 $cordoba = quote('X', '', $token);
@@ -259,7 +277,7 @@ expect('2835.00', wc_format_decimal($order->get_shipping_tax(), 2), 'Saved shipp
 expect($regional['totals']['total_price'], (string) wc_add_number_precision((float) $order->get_total()), 'Saved order total');
 
 list($token) = new_cart('40000');
-expect_shipping(quote('B', '1804', $token), 1200000, 252000);
+expect_shipping(quote('B', '1804', $token), 1422500, 298725);
 update_option('woocommerce_shipping_tax_class', 'inherit');
 try {
     $without_tax = quote('B', '1804', $token);
@@ -275,7 +293,7 @@ try {
 } finally {
     file_put_contents($postal_file, wp_json_encode($postal_zones));
 }
-expect_shipping(quote('B', '1804', $token), 1200000, 252000);
+expect_shipping(quote('B', '1804', $token), 1422500, 298725);
 
 // Exercise the actual committed postal map, including missing former GBA
 // entries, the fixed interior rate and a CP shared by two GBA rings.
@@ -300,11 +318,9 @@ foreach (array(
 ) as list($province, $cp, $net, $tax)) {
     expect_shipping(quote($province, $cp, $token), $net, $tax);
 }
-expect(true, hf_commerce_transter_requires_cpa(address('B', '1804')), 'Shared GBA postcode needs CPA');
 $shared = quote('B', '1804', $token);
-expect(array(), $shared['shipping_rates'][0]['shipping_rates'] ?? array(), 'Shared GBA postcode has no final rate');
-expect(true, $shared['extensions']['horizon-fit-shipping']['requires_cpa'], 'Shared postcode requires zone confirmation');
-expect(null, hf_commerce_transter_quote(address('B', 'B1804ABC')), 'Unknown CPA does not guess a GBA ring');
+expect_shipping($shared, 1422500, 298725);
+expect_shipping(quote('B', 'B1804ABC', $token), 1422500, 298725);
 foreach (array(
     '1731', '1735', '1737', '1741', '1755', '1759', '1765', '1768',
     '1770', '1772', '1778', '1980', '1981', '1982', '1983', '1985',
@@ -312,9 +328,9 @@ foreach (array(
     '2812', '2813', '2814', '2815', '6601', '6608', '6703', '6712',
     '7130', '7220', '7223', '7226', '7228', '7247',
 ) as $possible_gba_cp) {
-    expect(null, hf_commerce_transter_quote(address('B', $possible_gba_cp)), 'Possible GBA cannot use interior rate: ' . $possible_gba_cp);
+    expect(14950, hf_commerce_transter_quote(address('B', $possible_gba_cp))['cost'] ?? null, 'GBA fallback is never interior: ' . $possible_gba_cp);
 }
 $unknown = quote('B', '9999', $token);
-expect(true, $unknown['extensions']['horizon-fit-shipping']['unmapped_ba_postcode'], 'Unknown BA postcode requires zone confirmation');
+expect(false, $unknown['extensions']['horizon-fit-shipping']['unmapped_ba_postcode'], 'Unknown BA postcode uses GBA fallback');
 
 echo "PASS: legacy, five zones, CPA precedence, postal recalc, fixed weight, free shipping, coupons, stale quote, persisted order, invalid tax and conflicting map.\n";
