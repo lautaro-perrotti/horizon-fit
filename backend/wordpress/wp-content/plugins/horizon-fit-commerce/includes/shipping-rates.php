@@ -41,6 +41,7 @@ function hf_commerce_transter_net_rates() {
         'gba_a' => 8477,
         'gba_b' => 13500,
         'gba_c' => 14950,
+        'ba_interior' => 12000,
         'local' => 8360,
         'regional' => 10667,
         'nacional_1' => 11167,
@@ -171,6 +172,7 @@ function hf_commerce_transter_postal_zones() {
             $zones = array(
                 'postal' => $index,
                 'province_defaults' => $province_defaults,
+                'ambiguous' => $ambiguous,
             );
             break;
         }
@@ -203,12 +205,18 @@ function hf_commerce_transter_quote($destination) {
         $zone = 'caba';
     } elseif ($province === 'B') {
         $cp4 = strlen($postcode) === 4 ? $postcode : substr($postcode, 1, 4);
+        if (isset($zones['ambiguous']['B'][$cp4]) && strlen($postcode) === 4) {
+            return null;
+        }
         $postal = $zones['postal'];
-        $zone = $postal[$province][$postcode]
+        // Use only an explicit GBA or interior assignment. An unclassified
+        // postcode may still belong to GBA and cannot be priced as interior.
+        // National postal categories do not override this provincial rule.
+        $mapped_zone = $postal[$province][$postcode]
             ?? $postal[$province][$cp4]
-            ?? $postal['*'][$postcode]
-            ?? $postal['*'][$cp4]
             ?? null;
+        $zone = in_array($mapped_zone, array('gba_a', 'gba_b', 'gba_c', 'ba_interior'), true)
+            ? $mapped_zone : null;
     } else {
         // For provinces outside CABA/Buenos Aires the source tariff table
         // overlaps categories. Use the lowest configured tariff by province;
@@ -227,6 +235,30 @@ function hf_commerce_transter_quote($destination) {
     }
 
     return array('cost' => $cost, 'taxes' => $taxes);
+}
+
+function hf_commerce_transter_requires_cpa($destination) {
+    if (strtoupper(trim((string) ($destination['country'] ?? ''))) !== 'AR'
+        || strtoupper(trim((string) ($destination['state'] ?? ''))) !== 'B') {
+        return false;
+    }
+    $postcode = hf_commerce_transter_postcode('B', (string) ($destination['postcode'] ?? ''));
+    $zones = hf_commerce_transter_postal_zones();
+    return strlen($postcode) === 4 && isset($zones['ambiguous']['B'][$postcode]);
+}
+
+function hf_commerce_transter_unmapped_ba_postcode($destination) {
+    if (strtoupper(trim((string) ($destination['country'] ?? ''))) !== 'AR'
+        || strtoupper(trim((string) ($destination['state'] ?? ''))) !== 'B') {
+        return false;
+    }
+    $postcode = hf_commerce_transter_postcode('B', (string) ($destination['postcode'] ?? ''));
+    if ($postcode === '' || hf_commerce_transter_requires_cpa($destination)) {
+        return false;
+    }
+    $zones = hf_commerce_transter_postal_zones();
+    $cp4 = strlen($postcode) === 4 ? $postcode : substr($postcode, 1, 4);
+    return ! isset($zones['postal']['B'][$postcode]) && ! isset($zones['postal']['B'][$cp4]);
 }
 
 function hf_commerce_transter_shipping_packages($packages) {
@@ -291,8 +323,25 @@ function hf_commerce_register_shipping_checkout_data() {
         woocommerce_store_api_register_endpoint_data(array(
             'endpoint' => 'cart',
             'namespace' => 'horizon-fit-shipping',
-            'data_callback' => static function () { return array('enabled' => true); },
-            'schema_callback' => static function () { return array('enabled' => array('type' => 'boolean', 'readonly' => true)); },
+            'data_callback' => static function () {
+                $destination = array(
+                    'country' => WC()->customer->get_shipping_country(),
+                    'state' => WC()->customer->get_shipping_state(),
+                    'postcode' => WC()->customer->get_shipping_postcode(),
+                );
+                return array(
+                    'enabled' => true,
+                    'requires_cpa' => hf_commerce_transter_requires_cpa($destination),
+                    'unmapped_ba_postcode' => hf_commerce_transter_unmapped_ba_postcode($destination),
+                );
+            },
+            'schema_callback' => static function () {
+                return array(
+                    'enabled' => array('type' => 'boolean', 'readonly' => true),
+                    'requires_cpa' => array('type' => 'boolean', 'readonly' => true),
+                    'unmapped_ba_postcode' => array('type' => 'boolean', 'readonly' => true),
+                );
+            },
             'schema_type' => ARRAY_A,
         ));
     }

@@ -5578,6 +5578,10 @@ ${renderFeaturedSetPriceHtml(pricing)}
         shippingText = 'Sin envío';
       } else if (shippingValue !== null) {
         shippingText = shippingValue === 0 ? 'Envío gratis' : formatStoreMoney(shippingValue, currency);
+      } else if (cart?.extensions?.['horizon-fit-shipping']?.requires_cpa) {
+        shippingText = 'Estimado $14.520 · ingresá el CPA o consultanos para confirmar el envío';
+      } else if (cart?.extensions?.['horizon-fit-shipping']?.unmapped_ba_postcode) {
+        shippingText = 'Estimado $14.520 · consultanos para confirmar la zona';
       } else if (shippingAddress.state && shippingAddressReadyForQuote(shippingAddress)) {
         shippingText = 'Este destino requiere cotización';
       }
@@ -5617,7 +5621,9 @@ ${renderFeaturedSetPriceHtml(pricing)}
     const shippingAddressRequirementMessage = address => {
       if (!address?.state) return 'Ingresá la provincia';
       if (shippingProvinceRequiresPostcode(address.state) && !address.postcode) {
-        return 'Ingresá el código postal';
+        return `${address.state}`.toUpperCase() === 'B'
+          ? 'Estimado $14.520 · ingresá el código postal para fijar el precio'
+          : 'Ingresá el código postal';
       }
       return '';
     };
@@ -5775,6 +5781,13 @@ ${renderFeaturedSetPriceHtml(pricing)}
             const quotedCart = await refreshCheckoutShipping(shipping_address, billing_address);
             const shipping = getCheckoutShipping(quotedCart);
             if (shipping === null) {
+              const shippingStatus = quotedCart?.extensions?.['horizon-fit-shipping'];
+              if (shippingStatus?.requires_cpa) {
+                throw new Error('Este código postal abarca más de una zona de GBA. Ingresá el CPA completo o contactanos para confirmar el envío.');
+              }
+              if (shippingStatus?.unmapped_ba_postcode) {
+                throw new Error('No pudimos confirmar la zona de este código postal bonaerense. Contactanos antes de finalizar el pedido.');
+              }
               throw new Error(quotedCart
                 ? 'No hay una tarifa automática para este destino. Revisá la provincia y el código postal o consultanos por el envío.'
                 : `${shippingAddressRequirementMessage(shipping_address) || 'Confirmá la provincia para calcular el envío.'}`);
