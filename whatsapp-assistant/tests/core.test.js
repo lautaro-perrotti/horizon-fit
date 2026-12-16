@@ -6,7 +6,7 @@ import { testing } from '../src/agent.js';
 import { getChannelCatalog } from '../src/channels/index.js';
 import { normalizeMessagingEvents } from '../src/channels/meta-messaging.js';
 import { getStartupConfigReport } from '../src/config.js';
-import { buildWhatsAppSendTarget, isWhatsAppBsuid, mergeWhatsAppInboundIdentity, normalizeWhatsAppPhone, resolveWhatsAppIdentifiers, resolveWhatsAppSendIdentifiers } from '../src/channels/whatsapp-identifiers.js';
+import { buildWhatsAppSendTarget, isWhatsAppBsuid, isWhatsAppRecipientAllowed, mergeWhatsAppInboundIdentity, normalizeWhatsAppPhone, resolveWhatsAppIdentifiers, resolveWhatsAppSendIdentifiers } from '../src/channels/whatsapp-identifiers.js';
 import { classifyExternalError, withRetry } from '../src/reliability.js';
 import { testing as outboxTesting } from '../src/outbox.js';
 import { testing as storeTesting } from '../src/store.js';
@@ -136,4 +136,15 @@ test('consecutive inbound messages update observed identity but never the verifi
   assert.equal(first.whatsappRecipient.phoneNumber, '5491100000001');
   assert.equal(second.whatsappSendTarget.phoneNumber, '541100000001');
   assert.equal(second.whatsappSendTarget.source, 'verified_test_association');
+});
+
+test('controlled WhatsApp mode matches authorized phones after normalization and BSUIDs exactly', () => {
+  const conversation = {
+    externalUserId: 'AR.0000000000000000',
+    whatsappRecipient: { phoneNumber: '5491131150999', bsuid: 'AR.0000000000000000' },
+  };
+  assert.equal(isWhatsAppRecipientAllowed(conversation, ['+54 11 3115-0999']), true);
+  assert.equal(isWhatsAppRecipientAllowed(conversation, ['AR.0000000000000000']), true);
+  assert.equal(isWhatsAppRecipientAllowed(conversation, ['AR.OTHER']), false);
+  assert.equal(isWhatsAppRecipientAllowed(conversation, []), false);
 });

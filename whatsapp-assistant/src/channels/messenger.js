@@ -9,8 +9,8 @@ function record(channel, patch) {
   mutate((state) => { state.integrations[channel] = { ...(state.integrations[channel] || {}), ...patch }; return state.integrations[channel]; });
 }
 
-async function sendText({ messageId, to, text }) {
-  const data = await sendMetaText({ host: 'graph.facebook.com', version: config.messenger.graphApiVersion, token: config.messenger.pageAccessToken, accountId: config.messenger.pageId, recipientId: to, text });
+async function sendText({ messageId, to, recipient, text }) {
+  const data = await sendMetaText({ host: 'graph.facebook.com', version: config.messenger.graphApiVersion, token: config.messenger.pageAccessToken, accountId: config.messenger.pageId, recipientId: recipient || to, messagingType: 'RESPONSE', text });
   const externalId = data.message_id || data.message?.mid || data.id || null;
   mutate((state) => {
     const message = state.messages.find((item) => item.id === messageId);
@@ -45,12 +45,12 @@ export function createMessengerAdapter() {
       return { ok: true, accepted, duplicates };
     },
     sendText,
-    diagnostics: () => ({ ...safeMetaDiagnostics({ configured: configured(), accountId: config.messenger.pageId, apiMode: 'facebook_login', host: 'graph.facebook.com', permissions: ['pages_messaging', 'pages_manage_metadata'] }), ...(loadState().integrations?.messenger || {}) }),
+    diagnostics: () => ({ ...safeMetaDiagnostics({ configured: configured(), accountId: config.messenger.pageId, apiMode: 'facebook_login', host: 'graph.facebook.com', permissions: ['pages_messaging', 'pages_manage_metadata'], webhookConfigured: Boolean(config.messenger.verifyToken && config.meta.appSecret) }), ...(loadState().integrations?.messenger || {}) }),
     testConnection: async () => {
       if (!configured()) return { ok: false, status: 'not_configured', error: 'Faltan MESSENGER_PAGE_ACCESS_TOKEN y MESSENGER_PAGE_ID' };
       try {
         const page = await graphRequest({ host: 'graph.facebook.com', version: config.messenger.graphApiVersion, token: config.messenger.pageAccessToken, pathname: `/${config.messenger.pageId}?fields=id,name` });
-        record('messenger', { connectionStatus: 'connected', authenticated: true, account: { id: page.id, name: page.name || null }, lastConnectionCheckAt: helpers.now(), lastError: null });
+        record('messenger', { connectionStatus: 'connected', authenticated: true, credentialsConfigured: true, account: { id: page.id, name: page.name || null }, lastConnectionCheckAt: helpers.now(), lastError: null });
         return { ok: true, status: 'connected', account: { id: page.id, name: page.name || null } };
       } catch (error) { record('messenger', { connectionStatus: 'auth_error', lastConnectionCheckAt: helpers.now(), lastError: error.message }); return { ok: false, status: 'auth_error', error: error.message }; }
     },

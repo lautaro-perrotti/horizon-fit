@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { getMetaStatus, sendWhatsAppTemplate, sendWhatsAppText, testMetaConnection } from '../meta.js';
+import { getMetaStatus, sendWhatsAppTemplate, sendWhatsAppText, sendWhatsAppTypingIndicator, testMetaConnection } from '../meta.js';
 
 export function createWhatsAppCloudAdapter() {
   return {
@@ -7,7 +7,7 @@ export function createWhatsAppCloudAdapter() {
     label: 'WhatsApp Cloud API',
     kind: 'official_api',
     status: 'active',
-    capabilities: ['text', 'templates', 'webhooks', 'delivery_statuses', 'human_handoff'],
+    capabilities: ['text', 'templates', 'webhooks', 'delivery_statuses', 'typing_indicator', 'human_handoff'],
     webhookPath: '/webhooks/whatsapp',
     async verifyWebhook(url) {
       const { verifyMetaChallenge } = await import('../whatsapp.js');
@@ -19,6 +19,7 @@ export function createWhatsAppCloudAdapter() {
       return { ok: true, ...processMetaWebhookPayload(payload) };
     },
     sendText: sendWhatsAppText,
+    sendTypingIndicator: sendWhatsAppTypingIndicator,
     sendTemplate: sendWhatsAppTemplate,
     diagnostics: getMetaStatus,
     testConnection: testMetaConnection,

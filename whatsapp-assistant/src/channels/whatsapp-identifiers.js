@@ -37,6 +37,32 @@ export function resolveWhatsAppSendIdentifiers({ conversation = {}, contact = {}
   };
 }
 
+export function isWhatsAppRecipientAllowed(conversation = {}, allowedRecipients = []) {
+  const allowlist = (allowedRecipients || []).map((value) => String(value || '').trim()).filter(Boolean);
+  // Controlled mode must fail closed. An empty allowlist is not an implicit
+  // permission to contact every WhatsApp user.
+  if (!allowlist.length) return false;
+  const candidates = [
+    conversation.externalUserId,
+    conversation.whatsappRecipient?.phoneNumber,
+    conversation.whatsappRecipient?.bsuid,
+    conversation.whatsappTestAssociation?.phoneNumber,
+    conversation.whatsappTestAssociation?.bsuid,
+  ].filter(Boolean);
+  return allowlist.some((allowed) => candidates.some((candidate) => {
+    if (isWhatsAppBsuid(allowed) || isWhatsAppBsuid(candidate)) return allowed === candidate;
+    const allowedPhone = normalizeWhatsAppPhone(allowed);
+    const candidatePhone = normalizeWhatsAppPhone(candidate);
+    if (!allowedPhone || !candidatePhone) return false;
+    const variants = (value) => new Set([
+      value,
+      value.startsWith('549') ? `54${value.slice(3)}` : value,
+      value.startsWith('54') && !value.startsWith('549') ? `549${value.slice(2)}` : value,
+    ]);
+    return [...variants(allowedPhone)].some((value) => variants(candidatePhone).has(value));
+  }));
+}
+
 export function mergeWhatsAppInboundIdentity(conversation = {}, { externalUserId, phoneNumber, bsuid, parentBsuid } = {}) {
   const next = { ...conversation, externalUserId: externalUserId || conversation.externalUserId };
   next.whatsappRecipient = { ...(conversation.whatsappRecipient || {}), ...(phoneNumber ? { phoneNumber } : {}), ...(bsuid ? { bsuid } : {}), ...(parentBsuid ? { parentBsuid } : {}) };

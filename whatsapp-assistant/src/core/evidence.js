@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 
-const TTL = { price: 60_000, stock: 60_000, stock_general: 60_000, url: 10 * 60_000, policy: 60 * 60_000, order_status: 60_000 };
+const TTL = { price: 60_000, stock: 60_000, stock_general: 60_000, url: 10 * 60_000, image: 10 * 60_000, size_table: 60 * 60_000, policy: 60 * 60_000, order_status: 60_000 };
 
 export function evidenceFromTool({ tenantId, tool, result, at = Date.now() }) {
   const facts = [];
@@ -12,7 +12,9 @@ export function evidenceFromTool({ tenantId, tool, result, at = Date.now() }) {
     if (product.source !== 'woocommerce_store_api') continue;
     const entity = { type: 'product', id: String(product.id), name: product.name };
     add(product.source, entity, 'url', product.url);
+    if (product.sizeTable) add(product.source, entity, 'size_table', JSON.stringify(product.sizeTable));
     add(product.source, entity, 'price', product.price, { currency: product.currency || 'ARS' });
+    add(product.source, entity, 'transfer_price', product.transferPrice, { currency: product.currency || 'ARS' });
     if (['instock', 'outofstock'].includes(product.stockStatus)) add(product.source, entity, 'stock_general', product.stockStatus === 'instock');
     if (product.variants) for (const variant of product.variants) {
       const variantEntity = { ...entity, variantId: String(variant.id), size: variant.size || null, color: variant.color || null };

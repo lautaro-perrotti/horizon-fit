@@ -4,6 +4,7 @@ import { getChannelAdapter } from './channels/index.js';
 import { resolveWhatsAppSendIdentifiers } from './channels/whatsapp-identifiers.js';
 import { classifyExternalError, MAX_ATTEMPTS, nextRetryAt } from './reliability.js';
 import { acceptsDeliveryStatus } from './core/delivery-state.js';
+import { syncCommercialContextDelivery } from './core/context-builder.js';
 
 const active = new Set();
 const workerIntervalMs = 1_000;
@@ -12,7 +13,7 @@ function update(messageId, patch) {
   return mutate((state) => {
     const message = state.messages.find((item) => item.id === messageId);
     const outbox = state.outbox.find((item) => item.messageId === messageId);
-    if (message && acceptsDeliveryStatus(message.status, patch.status)) Object.assign(message, patch);
+    if (message && acceptsDeliveryStatus(message.status, patch.status)) { Object.assign(message, patch); syncCommercialContextDelivery(state, messageId, patch.status); }
     if (outbox && acceptsDeliveryStatus(outbox.status, patch.status)) Object.assign(outbox, patch);
     return { message, outbox };
   });

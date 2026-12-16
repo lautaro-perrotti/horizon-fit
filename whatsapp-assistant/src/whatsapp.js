@@ -32,8 +32,11 @@ export function processMetaWebhookPayload(payload) {
   let bsuidIdentifiers = 0;
   const ignoredReasons = {};
   const ignore = (reason) => { ignored += 1; ignoredReasons[reason] = (ignoredReasons[reason] || 0) + 1; };
-  for (const entry of payload.entry || []) for (const change of entry.changes || []) {
+  for (const entry of payload.entry || []) {
+    if (entry.id && config.meta.businessAccountId && entry.id !== config.meta.businessAccountId) { ignore('waba_id_mismatch'); continue; }
+    for (const change of entry.changes || []) {
     const value = change.value || {};
+    if (value.metadata?.phone_number_id && config.meta.phoneNumberId && value.metadata.phone_number_id !== config.meta.phoneNumberId) { ignore('phone_number_id_mismatch'); continue; }
     if (value.statuses?.length) {
       handleMetaStatuses(value.statuses);
       statuses += value.statuses.length;
@@ -53,6 +56,7 @@ export function processMetaWebhookPayload(payload) {
         if (['invalid_message_content', 'message_too_large', 'invalid_event_id', 'invalid_channel_identity'].includes(error.message)) ignore(error.message);
         else throw error;
       }
+    }
     }
   }
   recordMeta({ lastEventAt: helpers.now() });

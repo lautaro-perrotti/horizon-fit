@@ -1,0 +1,12 @@
+.env
+.env.*
+.admin-credentials.txt
+data/
+logs/
+tests/
+docs/
+src/
+scripts/
+ops/
+README.md
+*.md

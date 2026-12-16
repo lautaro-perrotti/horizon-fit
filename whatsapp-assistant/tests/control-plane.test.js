@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { canonicalInbound } from '../src/core/input-gateway.js';
 import { authorizeToolCall, modelTools, validateToolResult } from '../src/core/tool-policy.js';
 import { evidenceFromTool } from '../src/core/evidence.js';
-import { composeEvidenceFallback, validateDraftResponse } from '../src/core/output-gateway.js';
+import { composeCapabilityFallback, composeEvidenceFallback, validateDraftResponse } from '../src/core/output-gateway.js';
 import { orderAttemptDecision } from '../src/core/order-policy.js';
 import { canRetryOutboxItem } from '../src/outbox.js';
 import { validateEditableSettings } from '../src/core/settings-policy.js';
@@ -52,6 +52,36 @@ test('evidence binds price and URL to a live product and tenant', () => {
   assert.deepEqual(validateDraftResponse({ reply: 'Modelo Rojo: $35.990 https://tienda.example/product/modelo-azul/', evidence, tenantId: 'tenant-a' }).reasons, ['unverified_price_entity']);
   assert.deepEqual(validateDraftResponse({ reply: 'Modelo Azul: $35.990 https://evil.example/product/modelo-azul/', evidence, tenantId: 'tenant-a' }).reasons, ['unverified_url']);
   assert.equal(validateDraftResponse({ reply: 'Modelo Azul: $35.990', evidence, tenantId: 'tenant-b' }).ok, false);
+});
+
+test('never sends internal WooCommerce image URLs to customers', () => {
+  const evidence = evidenceFromTool({ tenantId: 'tenant-a', tool: 'search_products', result: { products: [{ id: '42', name: 'Top Dynamic blue', source: 'woocommerce_store_api', url: 'https://horizonfit.com.ar/producto/top-dynamic-blue/', images: ['https://api.horizonfit.com.ar/wp-content/uploads/2026/07/top.jpg'] }] } });
+  assert.equal(evidence.some((fact) => fact.field === 'image'), false);
+  const check = validateDraftResponse({ reply: 'Te paso la foto: https://api.horizonfit.com.ar/wp-content/uploads/2026/07/top.jpg', evidence, tenantId: 'tenant-a' });
+  assert.ok(check.reasons.includes('internal_media_url'));
+  const fallback = composeCapabilityFallback({ reasons: check.reasons, evidence, tenantId: 'tenant-a' });
+  assert.match(fallback.reply, /https:\/\/horizonfit\.com\.ar\/producto\/top-dynamic-blue/);
+  assert.doesNotMatch(fallback.reply, /api\.horizonfit\.com\.ar|wp-content\/uploads/);
+});
+
+test('removes internal logistics language from shipping replies', () => {
+  const evidence = evidenceFromTool({ tenantId: 'tenant-a', tool: 'search_knowledge_base', result: [{ id: 'shipping', status: 'published', title: 'Envíos', content: 'Horizon Fit realiza envíos a todo el país. Los plazos y costos se confirman según destino y modalidad disponible.', source: 'published_knowledge' }] });
+  const check = validateDraftResponse({ reply: 'El plazo depende del operador de envío', evidence, tenantId: 'tenant-a' });
+  assert.ok(check.reasons.includes('internal_logistics_term'));
+  const fallback = composeCapabilityFallback({ reasons: check.reasons, evidence, tenantId: 'tenant-a' });
+  assert.doesNotMatch(fallback.reply, /operador|transportista|proveedor/i);
+  assert.match(fallback.reply, /destino|costo|checkout/i);
+});
+
+test('returns replies do not request labels or packaging and use the selected garment wording', () => {
+  const evidence = evidenceFromTool({ tenantId: 'tenant-a', tool: 'search_knowledge_base', result: [{ id: 'changes', status: 'published', title: 'Cambios y devoluciones', content: 'Podés solicitar una devolución dentro de los 15 días. Para iniciar un caso se pide el número de pedido y la prenda involucrada. La prenda debe conservar etiquetas, packaging y accesorios originales.', source: 'published_knowledge' }] });
+  const check = validateDraftResponse({ reply: 'Podés solicitar una devolución dentro de los 15 días. Escribinos con tu número de pedido y la prenda involucrada. Adjuntá fotos de la etiqueta y el embalaje.', evidence, tenantId: 'tenant-a' });
+  assert.ok(check.reasons.includes('legacy_returns_wording'));
+  const recovered = composeCapabilityFallback({ reasons: check.reasons, evidence, tenantId: 'tenant-a' });
+  assert.match(recovered.reply, /la prenda que elegiste/i);
+  assert.match(recovered.reply, /reposici[oó]n por falla no se cobra un nuevo env[ií]o/i);
+  assert.match(recovered.reply, /cambio de talle s[ií] se cobra el env[ií]o/i);
+  assert.doesNotMatch(recovered.reply, /etiquet|packaging|embalaje|involucrada/i);
 });
 
 test('cached catalog never authorizes a live price', () => {
@@ -258,6 +288,28 @@ test('late Meta and local send updates never downgrade delivered or read', () =>
   assert.equal(acceptsDeliveryStatus('delivered', 'failed'), false);
   assert.equal(acceptsDeliveryStatus('sent', 'delivered'), true);
   assert.equal(acceptsDeliveryStatus('delivered', 'read'), true);
+});
+
+test('capability recovery does not promise an unavailable cart action', () => {
+  const reply = composeCapabilityFallback({ reasons: ['unavailable_action'] }).reply;
+  assert.match(reply, /no puedo agregar productos al carrito/i);
+  assert.doesNotMatch(reply, /te lo agrego|lo agrego al carrito/i);
+  assert.equal(validateDraftResponse({ reply: 'Te lo agrego al carrito ahora mismo', evidence: [], tenantId: 'tenant-a' }).ok, false);
+});
+
+test('policy output rejects concrete conditions absent from published evidence', () => {
+  const evidence = [{ tenantId: 'tenant-a', field: 'policy', value: 'Los cambios pueden solicitarse dentro de los 6 meses. La prenda debe estar sin uso, lavado ni alteraciones y con etiquetas.', entity: { type: 'knowledge', id: 'changes', title: 'Cambios' }, expiresAt: new Date(Date.now() + 60_000).toISOString(), validated: true }];
+  const result = validateDraftResponse({ reply: 'La prenda debe estar con packaging y accesorios originales, y tenés que presentar el comprobante.', evidence, tenantId: 'tenant-a' });
+  assert.equal(result.ok, false);
+  assert.ok(result.reasons.includes('unverified_policy_detail'));
+});
+
+test('policy output rejects unsupported negative business claims', () => {
+  const result = validateDraftResponse({ reply: 'No contamos con local físico.', evidence: [], tenantId: 'tenant-a' });
+  assert.ok(result.reasons.includes('unverified_negative_business_fact'));
+  assert.match(composeCapabilityFallback({ reasons: result.reasons }).reply, /No tengo confirmado/);
+  const grounded = [{ tenantId: 'tenant-a', validated: true, expiresAt: new Date(Date.now() + 60_000).toISOString(), field: 'policy', value: 'No contamos con local físico por el momento.', entity: { type: 'knowledge', id: 'contact' } }];
+  assert.equal(validateDraftResponse({ reply: 'No contamos con local físico.', evidence: grounded, tenantId: 'tenant-a' }).ok, true);
 });
 
 test('short follow-up keeps the last delivered question and references without reviving failed replies', () => {

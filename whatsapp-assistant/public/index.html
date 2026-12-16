@@ -6,8 +6,23 @@
   <meta name="theme-color" content="#171918" />
   <title>Horizon Fit · Assistant OS</title>
   <link rel="stylesheet" href="/styles.css" />
+  <style>
+    #hf-login{position:fixed;inset:0;background:rgba(23,25,24,.78);display:grid;place-items:center;padding:20px;z-index:50}
+    .login-panel{width:min(390px,100%);background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:28px;box-shadow:0 24px 70px rgba(0,0,0,.25)}
+    .login-brand{padding:0 0 22px}
+    .login-panel h1{font-size:24px;margin:0 0 7px}
+    .login-panel p{color:var(--muted);font-size:12px;margin:0 0 22px}
+    .login-panel form{display:grid;gap:14px}
+    .login-panel label{display:grid;gap:6px;font:10px 'DM Mono',monospace;text-transform:uppercase;letter-spacing:.06em;color:#8a8e87}
+    .login-panel input{border:1px solid var(--line);border-radius:8px;padding:11px;font:13px Manrope,system-ui,sans-serif;text-transform:none;letter-spacing:normal}
+    .login-panel input:focus{outline:none;border-color:#b8ce84}
+    .login-error{min-height:16px;color:#a35f45;font-size:11px}
+    .login-panel .button{width:100%}
+    .logout-button{background:none;padding:0;text-decoration:underline}
+  </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Ir al contenido</a>
   <div id="app-shell">
     <aside class="sidebar">
       <div class="brand"><div class="brand-mark">hf</div><div><strong>Horizon Fit</strong><span>Assistant OS</span></div></div>
@@ -15,17 +30,26 @@
       <nav id="main-nav" aria-label="Navegación principal">
         <button class="nav-item active" data-view="overview"><span class="nav-icon">◒</span>Overview</button>
         <button class="nav-item" data-view="inbox"><span class="nav-icon">◌</span>Conversaciones <b id="pending-count">3</b></button>
+        <button class="nav-item" data-view="customers"><span class="nav-icon">◎</span>Clientes</button>
         <button class="nav-item" data-view="knowledge"><span class="nav-icon">▤</span>Base de conocimiento</button>
+        <button class="nav-item" data-view="semantic-catalog"><span class="nav-icon">⌁</span>Catálogo semántico</button>
+        <button class="nav-item" data-view="commerce"><span class="nav-icon">◈</span>Operación comercial</button>
         <button class="nav-item" data-view="leads"><span class="nav-icon">↗</span>Leads</button>
+        <button class="nav-item" data-view="opportunities"><span class="nav-icon">◈</span>Oportunidades</button>
+        <button class="nav-item" data-view="tasks"><span class="nav-icon">✓</span>Tareas</button>
+        <button class="nav-item" data-view="automations"><span class="nav-icon">⚡</span>Automatizaciones</button>
         <button class="nav-item" data-view="playground"><span class="nav-icon">▷</span>Playground</button>
         <button class="nav-item" data-view="whatsapp"><span class="nav-icon">◉</span>Canal WhatsApp</button>
+        <button class="nav-item" data-view="channel-instagram"><span class="nav-icon">◎</span>Canal Instagram</button>
+        <button class="nav-item" data-view="channel-messenger"><span class="nav-icon">◍</span>Canal Messenger</button>
+        <button class="nav-item" data-view="channel-webchat"><span class="nav-icon">▢</span>Canal Webchat</button>
         <button class="nav-item" data-view="channels"><span class="nav-icon">⌘</span>Canales</button>
       </nav>
-      <div class="sidebar-bottom"><button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span>Configuración</button><div class="user-row"><div class="avatar avatar-dark">PS</div><div><strong>Perkor Studio</strong><span>Administrador</span></div><span class="more">•••</span></div></div>
+      <div class="sidebar-bottom"><button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span>Configuración</button><div class="user-row"><div class="avatar avatar-dark">PS</div><div><strong>Perkor Studio</strong><span>Administrador</span></div><button class="more logout-button" id="logout-button" type="button">Salir</button></div></div>
     </aside>
     <main class="main" id="main-content"></main>
   </div>
-  <div id="toast" role="status"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

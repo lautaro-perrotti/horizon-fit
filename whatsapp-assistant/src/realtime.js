@@ -1,9 +1,13 @@
 const clients = new Set();
+const HEARTBEAT_MS = 25_000;
 
 export function subscribeRealtime(res) {
   clients.add(res);
   res.write('event: ready\ndata: {"ok":true}\n\n');
-  return () => clients.delete(res);
+  const heartbeat = setInterval(() => {
+    try { res.write(': keep-alive\n\n'); } catch { clearInterval(heartbeat); clients.delete(res); }
+  }, HEARTBEAT_MS);
+  return () => { clearInterval(heartbeat); clients.delete(res); };
 }
 
 export function broadcastRealtime(event, payload = {}) {

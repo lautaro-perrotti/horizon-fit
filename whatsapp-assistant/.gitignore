@@ -3,6 +3,7 @@ data/*
 .env
 .env.*
 !.env.example
+.admin-credentials.txt
 node_modules/
 logs/
 *.log
@@ -11,6 +12,13 @@ backups/
 *.bak
 *.backup
 tmp/
+.tmp-phase-b-e2e-*/
+.tmp-phase-c-e2e-*/
+.tmp-phase-d-e2e-*/
+.tmp-phase-e-e2e-*/
 ANALISIS-CONVERSACIONES-*.md
 EVALUACION-CONVERSACIONAL-*.md
 EVALUACION-GENERALIZACION-*.md
+
+.vercel
+output/design-review/

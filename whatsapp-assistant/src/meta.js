@@ -3,6 +3,7 @@ import { loadState, mutate, helpers } from './store.js';
 import { buildWhatsAppSendTarget } from './channels/whatsapp-identifiers.js';
 import { classifyExternalError, withRetry } from './reliability.js';
 import { acceptsDeliveryStatus } from './core/delivery-state.js';
+import { syncCommercialContextDelivery } from './core/context-builder.js';
 
 const graphUrl = (path) => `https://graph.facebook.com/${config.meta.graphApiVersion}${path}`;
 
@@ -31,7 +32,7 @@ async function graphRequest(path, options = {}, { operationName = 'graph_request
 function updateOutbound(messageId, patch) {
   return mutate((state) => {
     const message = state.messages.find((item) => item.id === messageId);
-    if (message && acceptsDeliveryStatus(message.status, patch.status)) Object.assign(message, patch);
+    if (message && acceptsDeliveryStatus(message.status, patch.status)) { Object.assign(message, patch); syncCommercialContextDelivery(state, messageId, patch.status); }
     const outbox = state.outbox.find((item) => item.messageId === messageId);
     if (outbox && acceptsDeliveryStatus(outbox.status, patch.status)) Object.assign(outbox, patch);
     return message;
@@ -59,6 +60,52 @@ export async function sendWhatsAppText({ tenantId = config.tenantId, conversatio
   }
 }
 
+export async function sendWhatsAppTypingIndicator({ messageId, enabled = true } = {}) {
+  const startedAt = Date.now();
+  const metric = (outcome) => mutate((state) => {
+    const previous = state.meta?.typingIndicator || {};
+    const next = { ...previous, [outcome]: Number(previous[outcome] || 0) + 1, lastOutcome: outcome, lastLatencyMs: Date.now() - startedAt, lastAt: helpers.now() };
+    state.meta = { ...(state.meta || {}), typingIndicator: next };
+    state.integrations.whatsapp = { ...(state.integrations?.whatsapp || {}), typingIndicator: next };
+    return next;
+  });
+  const skip = (reason) => { metric('skipped'); console.log(JSON.stringify({ event: 'whatsapp_typing', outcome: 'skipped', reason, latencyMs: Date.now() - startedAt })); return { ok: false, skipped: true, reason }; };
+  if (!enabled) return skip('disabled');
+  if (!isMetaConfigured()) return skip('not_configured');
+  if (typeof messageId !== 'string' || !messageId.trim()) return skip('missing_inbound_wamid');
+  metric('requested');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3_000);
+  try {
+    const response = await fetch(graphUrl(`/${config.meta.phoneNumberId}/messages`), {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${config.meta.accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildWhatsAppTypingPayload(messageId)),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error?.message || `Meta Graph API ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    metric('accepted');
+    console.log(JSON.stringify({ event: 'whatsapp_typing', outcome: 'accepted', latencyMs: Date.now() - startedAt, hasInboundWamid: true }));
+    return { ok: true, data };
+  } catch (error) {
+    const diagnostics = classifyExternalError(error, { service: 'graph' });
+    metric('failed');
+    console.warn(JSON.stringify({ event: 'whatsapp_typing', outcome: 'failed', kind: diagnostics.kind, status: error.status || null, latencyMs: Date.now() - startedAt }));
+    return { ok: false, error: diagnostics };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function buildWhatsAppTypingPayload(messageId) {
+  return { messaging_product: 'whatsapp', status: 'read', message_id: messageId, typing_indicator: { type: 'text' } };
+}
+
 export async function sendWhatsAppTemplate({ to, recipient, name = 'hello_world', languageCode = 'en_US', components = [] }) {
   if (!isMetaConfigured()) throw new Error('WhatsApp Cloud API no está configurada');
   const target = buildWhatsAppSendTarget({ phoneNumber: to, bsuid: recipient });
@@ -73,7 +120,7 @@ export function handleMetaStatuses(statuses = []) {
     for (const status of statuses) {
       const message = state.messages.find((item) => item.externalId === status.id);
       const outbox = state.outbox.find((item) => item.externalId === status.id);
-      if (message && acceptsDeliveryStatus(message.status, status.status)) { message.status = status.status; message.statusAt = new Date(Number(status.timestamp || Date.now() / 1000) * 1000).toISOString(); if (status.errors) message.error = status.errors[0]?.title || 'Meta delivery error'; updated += 1; }
+      if (message && acceptsDeliveryStatus(message.status, status.status)) { message.status = status.status; message.statusAt = new Date(Number(status.timestamp || Date.now() / 1000) * 1000).toISOString(); if (status.errors) message.error = status.errors[0]?.title || 'Meta delivery error'; syncCommercialContextDelivery(state, message.id, status.status); updated += 1; }
       if (outbox && acceptsDeliveryStatus(outbox.status, status.status)) { outbox.status = status.status; outbox.statusAt = new Date(Number(status.timestamp || Date.now() / 1000) * 1000).toISOString(); if (status.errors) outbox.error = status.errors[0]?.title || 'Meta delivery error'; }
     }
     state.meta = { ...(state.meta || {}), lastStatusAt: helpers.now() };
@@ -117,10 +164,16 @@ export function getMetaStatus() {
   return {
     mode: isMetaConfigured() ? 'whatsapp_real' : 'simulator',
     connectionStatus: meta.connectionStatus || (isMetaConfigured() ? 'configured_not_checked' : 'not_configured'),
+    credentialsConfigured: isMetaConfigured(),
+    webhookConfigured: Boolean(config.meta.verifyToken && config.meta.appSecret),
+    authenticated: meta.connectionStatus === 'connected',
     accessToken: config.meta.accessToken ? maskSecret(config.meta.accessToken) : null,
     phoneNumberId: config.meta.phoneNumberId || null,
     businessAccountId: config.meta.businessAccountId || null,
     graphApiVersion: config.meta.graphApiVersion,
+    autoReplyEnabled: config.meta.autoReplyEnabled,
+    controlledMode: config.meta.controlledMode,
+    allowedRecipientCount: config.meta.allowedRecipients.length,
     webhookUrl: `/webhooks/whatsapp`,
     lastEventAt: whatsapp.lastEventAt || null,
     lastReceivedMessageAt: whatsapp.lastReceivedMessageAt || null,
@@ -128,6 +181,7 @@ export function getMetaStatus() {
     lastStatusAt: whatsapp.lastStatusAt || null,
     lastConnectionCheckAt: whatsapp.lastConnectionCheckAt || meta.lastConnectionCheckAt || null,
     lastError: whatsapp.lastError || null,
+    typingIndicator: whatsapp.typingIndicator || meta.typingIndicator || { requested: 0, accepted: 0, failed: 0, skipped: 0 },
     aiProvider: config.aiProvider,
     aiConfigured: config.aiProvider === 'openai' ? Boolean(config.openaiApiKey) : config.aiProvider === 'mock',
     verifyTokenConfigured: Boolean(config.meta.verifyToken),

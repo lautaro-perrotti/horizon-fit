@@ -1,8 +1,10 @@
 import { loadState, mutate, helpers } from '../store.js';
 import { config } from '../config.js';
-import { mergeWhatsAppInboundIdentity } from '../channels/whatsapp-identifiers.js';
+import { isWhatsAppRecipientAllowed, mergeWhatsAppInboundIdentity } from '../channels/whatsapp-identifiers.js';
 import { supersedePendingAssistantReplies } from './reply-queue.js';
 import { canonicalInbound } from './input-gateway.js';
+import { captureCommercialFacts } from './crm.js';
+import { appendAutomationEvent } from './automations.js';
 
 const pending = new Map();
 const running = new Set();
@@ -11,18 +13,35 @@ const runAgentForConversation = async (args) => { const { runAgent } = await imp
 export function pendingInboundBatch(state, conversationId) {
   const conversation = state.conversations.find((item) => item.id === conversationId);
   if (!conversation?.agentPending || !conversation.assistantEnabled || conversation.humanState !== 'assistant') return [];
+  if (state.integrations?.[conversation.channel]?.automationEnabled === false) return [];
   const ids = new Set(conversation.agentPendingMessageIds || []);
   const inbound = state.messages.filter((item) => item.conversationId === conversationId && item.direction === 'inbound' && !item.agentProcessedAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return (ids.size ? inbound.filter((item) => ids.has(item.id)) : inbound.filter((item) => !conversation.agentLastProcessedMessageId || item.createdAt >= (state.messages.find((entry) => entry.id === conversation.agentLastProcessedMessageId)?.createdAt || ''))).slice(-8);
+  return ids.size ? inbound.filter((item) => ids.has(item.id)) : inbound.filter((item) => !conversation.agentLastProcessedMessageId || item.createdAt >= (state.messages.find((entry) => entry.id === conversation.agentLastProcessedMessageId)?.createdAt || ''));
 }
 
-async function processConversation(conversationId, tenantId) {
+async function processConversation(conversationId, tenantId, options = {}) {
   if (running.has(conversationId)) return;
   const batch = pendingInboundBatch(loadState(), conversationId);
   if (!batch.length) return;
+  const initialConversation = loadState().conversations.find((item) => item.id === conversationId);
+  if (initialConversation?.channel === 'whatsapp' && (!config.meta.autoReplyEnabled || (config.meta.controlledMode && !isWhatsAppRecipientAllowed(initialConversation, config.meta.allowedRecipients)))) return;
   const batchIds = new Set(batch.map((item) => item.id));
   running.add(conversationId);
-  try { await runAgentForConversation({ tenantId, conversationId, inboundText: batch.map((item) => item.text).join('\n'), inboundMessageIds: batch.map((item) => item.id) }); }
+  try {
+    const conversation = loadState().conversations.find((item) => item.id === conversationId);
+    const latestInbound = [...batch].reverse().find((item) => item.channel === 'whatsapp' && item.securityContext?.authenticatedWebhook === true && item.externalId);
+    const settings = loadState().settings[tenantId] || {};
+    if (conversation?.channel === 'whatsapp' && latestInbound && settings.showTypingIndicator !== false && !latestInbound.typingIndicatorRequestedAt) {
+      mutate((state) => {
+        const message = state.messages.find((item) => item.id === latestInbound.id);
+        if (message) message.typingIndicatorRequestedAt = helpers.now();
+        return state;
+      });
+      const { sendWhatsAppTypingIndicator } = await import('../meta.js');
+      void sendWhatsAppTypingIndicator({ messageId: latestInbound.externalId, enabled: true }).catch(() => {});
+    }
+    await runAgentForConversation({ tenantId, conversationId, inboundText: batch.map((item) => item.text).join('\n'), inboundMessages: batch.map((item) => ({ id: item.id, text: item.text, type: item.type, createdAt: item.createdAt })), inboundMessageIds: batch.map((item) => item.id), settingsOverride: options.settingsOverride || null });
+  }
   catch (error) { console.error(JSON.stringify({ event: 'agent_processing_error', conversationId, error: error.message })); }
   finally { running.delete(conversationId); if (pendingInboundBatch(loadState(), conversationId).some((item) => !batchIds.has(item.id))) scheduleAgent(conversationId, tenantId); }
 }
@@ -60,27 +79,37 @@ export function ingestInboundMessage({ tenantId = config.tenantId, channel = 'si
   const identity = externalUserId || bsuid || phoneNumber || waId;
   if (!identity) throw new Error('externalUserId_required');
   const loaded = loadState();
-  if (loaded.integrations?.[channel]?.enabled === false) return { disabled: true, duplicate: false };
+  // A paused channel still accepts and persists inbound messages. Only the
+  // automatic reply worker is paused, so no customer message is lost.
+  const automationPaused = loaded.integrations?.[channel]?.automationEnabled === false;
   const existing = loaded.events.find((event) => event.id === messageId && event.channel === channel && (!event.tenantId || event.tenantId === tenantId));
   if (existing) return { duplicate: true, conversationId: existing.conversationId };
   const conversation = findOrCreateConversation({ tenantId, channel, externalUserId: identity, phoneNumber: phoneNumber || waId || null, bsuid: bsuid || null, parentBsuid: parentBsuid || null, name });
+  const conversationWasCreated = !loaded.conversations.some((item) => item.id === conversation.id);
   const message = mutate((state) => {
     const item = { id: helpers.id('msg'), tenantId, conversationId: conversation.id, externalId: messageId, direction: 'inbound', channel, channelAccountId: canonical.channelAccountId, type, text: canonical.messageContent.originalText, status: 'received', metadata, securityContext: canonical.securityContext, providerTimestamp: canonical.providerTimestamp, replyReference: canonical.replyReference, traceId: canonical.traceId, schemaVersion: canonical.schemaVersion, createdAt: canonical.receivedAt };
     state.messages.push(item);
     const current = state.conversations.find((entry) => entry.id === conversation.id);
+    if (current.status === 'resolved' || current.status === 'closed') {
+      current.status = 'open';
+      if (current.humanState !== 'human') { current.assistantEnabled = true; current.humanState = 'assistant'; }
+    }
     current.unread = (current.unread || 0) + 1;
     current.updatedAt = item.createdAt;
     current.agentPending = true;
     current.agentPendingSince = item.createdAt;
     current.agentPendingMessageIds = [...new Set([...(current.agentPendingMessageIds || []), item.id])];
+    captureCommercialFacts(state, current, item);
     supersedePendingAssistantReplies(state, conversation.id);
+    if (conversationWasCreated) appendAutomationEvent(state, 'conversation.created', { conversationId: conversation.id, customerId: `customer_${current.contactId}`, channel }, { tenantId, entityType: 'conversation', entityId: conversation.id, source: channel });
+    appendAutomationEvent(state, 'message.received', { conversationId: conversation.id, customerId: `customer_${current.contactId}`, messageId: item.id, channel, text: item.text }, { tenantId, entityType: 'message', entityId: item.id, source: channel });
     state.events.push({ id: messageId, tenantId, canonicalEventId: canonical.eventId, traceId: canonical.traceId, type: 'inbound_message', channel, conversationId: conversation.id, createdAt: item.createdAt });
     if (channel === 'whatsapp') state.meta = { ...(state.meta || {}), lastEventAt: item.createdAt, lastReceivedMessageAt: item.createdAt, lastError: null };
     state.integrations[channel] = { ...(state.integrations[channel] || {}), lastEventAt: item.createdAt, lastReceivedMessageAt: item.createdAt, lastError: null };
     return item;
   });
   scheduleAgent(conversation.id, tenantId);
-  return { duplicate: false, conversationId: conversation.id, messageId: message.id };
+  return { duplicate: false, conversationId: conversation.id, messageId: message.id, automationPaused };
 }
 
 export function scheduleAgent(conversationId, tenantId = config.tenantId) {
@@ -89,12 +118,12 @@ export function scheduleAgent(conversationId, tenantId = config.tenantId) {
   pending.set(conversationId, setTimeout(() => { pending.delete(conversationId); processConversation(conversationId, tenantId); }, delay));
 }
 
-export function flushConversation(conversationId, tenantId = config.tenantId) {
+export function flushConversation(conversationId, tenantId = config.tenantId, options = {}) {
   if (pending.has(conversationId)) { clearTimeout(pending.get(conversationId)); pending.delete(conversationId); }
-  return processConversation(conversationId, tenantId);
+  return processConversation(conversationId, tenantId, options);
 }
 
 export function recoverPendingAgents(tenantId = config.tenantId) {
   const state = loadState();
-  for (const conversation of state.conversations.filter((item) => item.tenantId === tenantId && item.agentPending && item.assistantEnabled && item.humanState === 'assistant')) scheduleAgent(conversation.id, tenantId);
+  for (const conversation of state.conversations.filter((item) => item.tenantId === tenantId && item.agentPending && item.assistantEnabled && item.humanState === 'assistant' && state.integrations?.[item.channel]?.automationEnabled !== false)) scheduleAgent(conversation.id, tenantId);
 }
