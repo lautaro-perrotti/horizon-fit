@@ -53,6 +53,8 @@ services:
       # montar index.html como archivo, esto sigue viendo el archivo nuevo
       # cuando `git pull` lo reemplaza atómicamente.
       HF_STOREFRONT_TEMPLATE_PATH: /workspace/index.html
+      HF_COMMERCE_TRANSTER_RATES_ENABLED: 'true'
+      HF_COMMERCE_TRANSTER_ZONES_FILE: /workspace/ops/transter-zones.json
       WORDPRESS_CONFIG_EXTRA: |
         define('WP_REST_ALLOWED_HOSTS', ['localhost:8089', 'localhost:8088', '187.127.43.87:8089', 'api.horizonfit.com.ar', 'horizonfit.com.ar', 'www.horizonfit.com.ar', '*']);
         define('FS_METHOD', 'direct');
@@ -113,6 +115,8 @@ services:
       HF_TRANSTER_EMAIL: ${HF_TRANSTER_EMAIL:-}
       HF_TRANSTER_PASSWORD: ${HF_TRANSTER_PASSWORD:-}
       HF_STOREFRONT_TEMPLATE_PATH: /workspace/index.html
+      HF_COMMERCE_TRANSTER_RATES_ENABLED: 'true'
+      HF_COMMERCE_TRANSTER_ZONES_FILE: /workspace/ops/transter-zones.json
     volumes:
       - horizon_fit_html:/var/www/html
       - ./:/workspace:ro

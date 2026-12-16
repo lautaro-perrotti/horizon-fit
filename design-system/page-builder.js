@@ -61,6 +61,7 @@
   const CART_TOKEN_STORAGE_KEY = 'hf-woo-cart-token';
   const CHECKOUT_ORDER_STORAGE_KEY = 'hf-checkout-last-order';
   const CHECKOUT_DRAFT_STORAGE_KEY = 'hf-checkout-draft';
+  const CHECKOUT_CART_CLEAR_STORAGE_KEY = 'hf-checkout-cart-clear-order';
   const PAYWAY_GATEWAY_ID = 'payway_gateway';
 
   const trackGa4 = (method, ...args) => {
@@ -160,6 +161,10 @@
     '/privacidad': {
       title: 'Política de privacidad',
       description: 'Conocé qué datos utiliza Horizon Fit, para qué se procesan y cómo podés ejercer tus derechos de privacidad.'
+    },
+    '/eliminacion-de-datos': {
+      title: 'Solicitud de eliminación de datos',
+      description: 'Instrucciones para solicitar la eliminación de datos personales asociados a Horizon Fit.'
     },
     '/defensa-al-consumidor': {
       title: 'Defensa al consumidor',
@@ -2890,7 +2895,7 @@
     }
   };
 
-  const storeApiFetch = async (path, options = {}) => {
+  const storeApiFetch = async (path, options = {}, retryNonce = true) => {
     const headers = {
       Accept: 'application/json',
       ...(options.headers || {})
@@ -2899,26 +2904,47 @@
     if (commerceState.nonce) headers.Nonce = commerceState.nonce;
     if (commerceState.cartToken) headers['Cart-Token'] = commerceState.cartToken;
 
+    const isCheckoutSubmit = path === '/checkout' && options.method === 'POST';
     const response = await fetch(`${WOO_STORE_API_BASE}${path}`, {
       method: options.method || 'GET',
       credentials: 'include',
       cache: 'no-store',
       headers,
+      ...(isCheckoutSubmit ? { signal: AbortSignal.timeout(40000) } : {}),
       body: options.body ? JSON.stringify(options.body) : undefined
     });
     rememberCartHeaders(response);
 
     const data = await response.json().catch(() => null);
     if (!response.ok) {
+      const errorCode = `${data?.code || ''}`.toLowerCase();
+      const errorMessage = `${data?.message || ''}`.toLowerCase();
+      const needsNonceRefresh = errorCode.includes('nonce') || errorMessage.includes('nonce');
+      if (retryNonce && path !== '/cart' && needsNonceRefresh) {
+        await storeApiFetch('/cart', {}, false);
+        return storeApiFetch(path, options, false);
+      }
       const message = data?.message || data?.errors?.[0]?.message || `Woo Store API error ${response.status}`;
       const decodedMessage = decodeEntities(message);
       const translatedMessage = decodedMessage.replace(
         /^The minimum quantity of "(.+)" allowed in the cart is ([0-9.,]+)\.?$/i,
         'La cantidad mínima permitida de "$1" en el carrito es $2.'
       );
-      throw new Error(translatedMessage);
+      const error = new Error(translatedMessage);
+      error.checkoutRejected = response.status >= 400 && response.status < 500 && Boolean(data?.code);
+      error.checkoutCode = data?.code || '';
+      error.checkoutOrderId = Number(data?.data?.order_id || 0);
+      error.checkoutOrderKey = `${data?.data?.order_key || ''}`;
+      error.checkoutLocked = ['hf_checkout_in_progress', 'hf_checkout_existing_attempt'].includes(error.checkoutCode);
+      throw error;
     }
     return data;
+  };
+
+  const clearCheckoutCart = async () => {
+    const cart = await storeApiFetch('/cart', { method: 'DELETE' });
+    commerceState.cart = cart;
+    return cart;
   };
 
   const hfRestFetch = async (path, body, options = {}) => {
@@ -4435,6 +4461,36 @@ ${renderFeaturedSetPriceHtml(pricing)}
     }
   };
 
+  const rememberCheckoutCartClear = (response) => {
+    if (!response?.order_id || !response?.order_key) return;
+    try {
+      window.sessionStorage.setItem(CHECKOUT_CART_CLEAR_STORAGE_KEY, JSON.stringify({
+        orderId: Number(response.order_id),
+        orderKey: `${response.order_key}`
+      }));
+    } catch (error) {
+      // No es crítico; el checkout aprobado igual puede redirigir a la confirmación.
+    }
+  };
+
+  const shouldClearCheckoutCart = (orderId, orderKey) => {
+    try {
+      const pending = JSON.parse(window.sessionStorage.getItem(CHECKOUT_CART_CLEAR_STORAGE_KEY) || 'null');
+      return Number(pending?.orderId) === Number(orderId)
+        && `${pending?.orderKey || ''}` === `${orderKey || ''}`;
+    } catch (error) {
+      return false;
+    }
+  };
+
+  const clearCheckoutCartMarker = () => {
+    try {
+      window.sessionStorage.removeItem(CHECKOUT_CART_CLEAR_STORAGE_KEY);
+    } catch (error) {
+      // No es crítico.
+    }
+  };
+
   const checkoutPaywayInstallmentsLabel = (installmentsValue = '') => {
     const parts = `${installmentsValue || ''}`.split('-');
     const installments = Number(parts[2] || 0);
@@ -4795,7 +4851,7 @@ ${renderFeaturedSetPriceHtml(pricing)}
 
     const api = new DecidirSdk(config.endpointUrl, Boolean(config.disableCybersource));
     api.setPublishableKey(config.publicKey);
-    api.setTimeout(0);
+    api.setTimeout(15000);
 
     return new Promise((resolve, reject) => {
       api.createToken(tokenForm, (status, result = {}) => {
@@ -4871,6 +4927,17 @@ ${renderFeaturedSetPriceHtml(pricing)}
     const accountEl = confirmationEl.querySelector('[data-checkout-confirmation-account]');
     const accountLink = confirmationEl.querySelector('[data-checkout-confirmation-account-link]');
     const errorEl = confirmationEl.querySelector('[data-checkout-confirmation-error]');
+
+    if (shouldClearCheckoutCart(confirmationParams.orderId, confirmationParams.orderKey)
+      && ['processing', 'completed'].includes(`${status}`)
+      && paymentMethod !== 'bacs') {
+      try {
+        await clearCheckoutCart();
+        clearCheckoutCartMarker();
+      } catch (error) {
+        console.warn('[HF PB] Could not clear the cart after confirmed payment:', error.message);
+      }
+    }
 
     if (numberEl) numberEl.textContent = `#${orderNumber}`;
     if (statusValueEl) statusValueEl.textContent = checkoutStatusLabel(status);
@@ -4972,7 +5039,48 @@ ${renderFeaturedSetPriceHtml(pricing)}
     const emptyStates = Array.from(sectionEl.querySelectorAll('[data-checkout-empty]'));
     const mobileTotalEl = sectionEl.querySelector('[data-checkout-mobile-total]');
     const submitBtn = sectionEl.querySelector('[data-checkout-submit]');
-    const statusEl = sectionEl.querySelector('[data-checkout-status]');
+    const checkoutAttemptId = (() => {
+      try {
+        if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+      } catch (error) {
+        // Fall through to the compatibility identifier.
+      }
+      return `checkout-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    })();
+    const checkoutDialog = document.createElement('dialog');
+    checkoutDialog.className = 'hf-checkout-view__feedback';
+    checkoutDialog.dataset.state = 'error';
+    checkoutDialog.tabIndex = -1;
+    checkoutDialog.setAttribute('aria-labelledby', 'hf-checkout-feedback-title');
+    checkoutDialog.setAttribute('aria-describedby', 'hf-checkout-feedback-message');
+    checkoutDialog.innerHTML = `
+      <div class="hf-checkout-view__feedback-content">
+        <span class="hf-checkout-view__feedback-icon" aria-hidden="true">!</span>
+        <h2 id="hf-checkout-feedback-title">No pudimos completar la compra</h2>
+        <p id="hf-checkout-feedback-message" aria-live="polite"></p>
+        <a class="btn btn--secondary hf-checkout-view__feedback-order" href="#" hidden>Ver pedido</a>
+        <button type="button" class="btn btn--primary hf-checkout-view__feedback-close">Entendido</button>
+      </div>`;
+    sectionEl.appendChild(checkoutDialog);
+    const closeCheckoutFeedback = checkoutDialog.querySelector('.hf-checkout-view__feedback-close');
+    const orderCheckoutFeedback = checkoutDialog.querySelector('.hf-checkout-view__feedback-order');
+    closeCheckoutFeedback?.addEventListener('click', () => checkoutDialog.close());
+    checkoutDialog.addEventListener('cancel', event => {
+      if (checkoutDialog.dataset.state === 'busy') event.preventDefault();
+    });
+    const showCheckoutFeedback = (title, message, state = 'error', orderUrl = '') => {
+      checkoutDialog.dataset.state = state;
+      checkoutDialog.querySelector('#hf-checkout-feedback-title').textContent = title;
+      checkoutDialog.querySelector('#hf-checkout-feedback-message').textContent = message;
+      if (orderCheckoutFeedback) {
+        orderCheckoutFeedback.href = orderUrl || '#';
+        orderCheckoutFeedback.hidden = !orderUrl;
+      }
+      checkoutDialog.setAttribute('aria-busy', `${state === 'busy'}`);
+      if (!checkoutDialog.open) checkoutDialog.showModal();
+      if (state === 'busy') checkoutDialog.focus();
+      else closeCheckoutFeedback?.focus();
+    };
     const sameAddressToggle = sectionEl.querySelector('[data-checkout-same-address]');
     const billingFields = sectionEl.querySelector('[data-checkout-billing-fields]');
     const createAccountRow = sectionEl.querySelector('[data-checkout-create-account-row]');
@@ -5049,6 +5157,36 @@ ${renderFeaturedSetPriceHtml(pricing)}
         data[fieldName] = input.value.trim();
       });
       return data;
+    };
+
+    // Woo Store API requires every address property from its schema, including
+    // empty company/address_2 values and registered address-level document
+    // fields. Only contact-level fields belong in `additional_fields`.
+    const normalizeCheckoutAddress = (address = {}, includeEmail = false) => {
+      const allowedKeys = [
+        'first_name',
+        'last_name',
+        'company',
+        'address_1',
+        'address_2',
+        'city',
+        'state',
+        'postcode',
+        'country',
+        'phone'
+      ];
+      if (includeEmail) allowedKeys.push('email');
+      const normalized = allowedKeys.reduce((result, key) => {
+        result[key] = `${address[key] || ''}`.trim();
+        return result;
+      }, {});
+      const documentNumber = `${address['horizon-fit-commerce/dni'] || address['crplugins/afip_document_number'] || ''}`
+        .replace(/\D/g, '')
+        .slice(0, 11);
+      normalized['horizon-fit-commerce/document-type'] = address['horizon-fit-commerce/document-type'] || 'dni';
+      normalized['horizon-fit-commerce/dni'] = documentNumber;
+      normalized['crplugins/afip_document_number'] = documentNumber;
+      return normalized;
     };
 
     const buildPaywayFormMarkup = (config) => {
@@ -5131,6 +5269,15 @@ ${renderFeaturedSetPriceHtml(pricing)}
       return digits.replace(/(.{4})/g, '$1 ').trim();
     };
 
+    const formatPaywayInstallment = (period, cart) => {
+      if (!cart || (cart.needs_shipping && getCheckoutShipping(cart) === null)) {
+        return period === 1 ? '1 pago' : `${period} cuotas sin interés`;
+      }
+      const total = Number(cart?.totals?.total_price || 0);
+      const amount = formatStoreMoney(Math.round(total / period), getCartCurrency(cart));
+      return period === 1 ? `1 pago de ${amount}` : `${period} cuotas sin interés de ${amount}`;
+    };
+
     const bindPaywayForm = (config, cart) => {
       const form = paymentList?.querySelector('[data-payway-form]');
       if (!form) return;
@@ -5143,8 +5290,6 @@ ${renderFeaturedSetPriceHtml(pricing)}
       const installmentsSelect = form.querySelector('[data-payway-field="installments"]');
       const detectionEl = form.querySelector('[data-payway-card-detection]');
       const currency = getCartCurrency(cart);
-      const totalRaw = Number(cart?.totals?.total_price || 0);
-      const productSubtotalRaw = Number(cart?.totals?.total_items || 0);
       const minorUnit = Number.isFinite(Number(currency?.currency_minor_unit))
         ? Number(currency.currency_minor_unit)
         : 2;
@@ -5181,6 +5326,7 @@ ${renderFeaturedSetPriceHtml(pricing)}
         if (fundingType === 'DEBIT' || fundingType === 'PREPAID' || PAYWAY_DEBIT_PAYMENT_METHOD_IDS.has(methodId)) {
           return [1];
         }
+        const productSubtotalRaw = Number((commerceState.cart || cart)?.totals?.total_items || 0);
         const periods = [1];
         if (productSubtotalRaw >= threeInstallmentsThresholdRaw) periods.push(3);
         if (productSubtotalRaw >= sixInstallmentsThresholdRaw) periods.push(6);
@@ -5243,10 +5389,7 @@ ${renderFeaturedSetPriceHtml(pricing)}
         if (detectionEl) detectionEl.textContent = `${rules.label}${fundingLabel ? ` ${fundingLabel}` : ''} detectada.`;
         const installmentPeriods = getPaywayInstallmentPeriods(rules);
         installmentsSelect.innerHTML = '<option value="">Seleccioná la cantidad de cuotas</option>' + installmentPeriods.map(period => {
-          const installmentValue = Math.round(totalRaw / period);
-          const label = period === 1
-            ? `1 pago de ${escapeHtml(formatStoreMoney(totalRaw, currency))}`
-            : `${period} cuotas sin interés de ${escapeHtml(formatStoreMoney(installmentValue, currency))}`;
+          const label = escapeHtml(formatPaywayInstallment(period, commerceState.cart || cart));
           return `<option value="0-${rules.paymentMethodId || 0}-${period}">${label}</option>`;
         }).join('');
       };
@@ -5380,6 +5523,18 @@ ${renderFeaturedSetPriceHtml(pricing)}
       syncPaymentMethodForm();
     };
 
+    const getCheckoutShipping = (cart) => {
+      const packages = cart?.shipping_rates;
+      if (!Array.isArray(packages) || !packages.length || !packages.every(shipment =>
+        shipment.shipping_rates?.some(rate => rate.selected === true)
+      )) return null;
+      const net = cart?.totals?.total_shipping;
+      const tax = cart?.totals?.total_shipping_tax;
+      if (net == null || tax == null) return null;
+      return Number(net) + Number(tax);
+    };
+
+    let checkoutInProgress = false;
     const updateOrderSummary = (cart) => {
       const items = Array.isArray(cart?.items) ? cart.items : [];
       const currency = getCartCurrency(cart);
@@ -5413,52 +5568,101 @@ ${renderFeaturedSetPriceHtml(pricing)}
         emptyStates.forEach(emptyState => {
           emptyState.hidden = true;
         });
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn && !checkoutInProgress) submitBtn.disabled = false;
       }
       const subtotalText = formatStoreMoney(cart?.totals?.total_items || 0, currency);
-      const shippingValue = cart?.totals?.total_shipping;
-      const productSubtotalRaw = Number(cart?.totals?.total_items || 0);
-      const minorUnit = Number.isFinite(Number(currency?.currency_minor_unit))
-        ? Number(currency.currency_minor_unit)
-        : 2;
-      const qualifiesForFreeShipping = productSubtotalRaw >= (200000 * Math.pow(10, minorUnit));
-      const hasShippingProvince = Boolean(cart?.shipping_address?.state);
-      const shippingText = qualifiesForFreeShipping
-        ? 'Envío gratis'
-        : shippingValue === null || shippingValue === undefined
-          ? 'Se calcula al elegir la provincia'
-          : Number(shippingValue) === 0 && hasShippingProvince
-          ? 'Envío gratis'
-          : formatStoreMoney(shippingValue || 0, currency);
-      const totalText = formatStoreMoney(cart?.totals?.total_price || 0, currency);
+      const shippingValue = getCheckoutShipping(cart);
+      const shippingAddress = cart?.shipping_address || {};
+      let shippingText = shippingAddressRequirementMessage(shippingAddress) || 'Se calcula al elegir la provincia';
+      if (cart?.needs_shipping === false && items.length) {
+        shippingText = 'Sin envío';
+      } else if (shippingValue !== null) {
+        shippingText = shippingValue === 0 ? 'Envío gratis' : formatStoreMoney(shippingValue, currency);
+      } else if (shippingAddress.state && shippingAddressReadyForQuote(shippingAddress)) {
+        shippingText = 'Este destino requiere cotización';
+      }
+      const totalText = cart?.needs_shipping && shippingValue === null
+        ? '—'
+        : formatStoreMoney(cart?.totals?.total_price || 0, currency);
       subtotalEls.forEach(el => { el.textContent = subtotalText; });
       shippingEls.forEach(el => { el.textContent = shippingText; });
       totalEls.forEach(el => { el.textContent = totalText; });
       if (mobileTotalEl) mobileTotalEl.textContent = totalText;
+      updatePaywayInstallmentLabels(cart);
+    };
+
+    const updatePaywayInstallmentLabels = cart => {
+      paymentList?.querySelectorAll('[data-payway-field="installments"] option[value^="0-"]').forEach(option => {
+        const period = Number(option.value.split('-').at(-1));
+        if (period > 0) option.textContent = formatPaywayInstallment(period, cart);
+      });
     };
 
     let shippingUpdateSequence = 0;
-    const refreshCheckoutShipping = async () => {
-      const shippingAddress = normalizeCheckoutAddress(collectFieldValues('shipping'));
-      if (!shippingAddress.state) return commerceState.cart;
-
+    let shippingUpdates = Promise.resolve();
+    const setShippingMessage = message => {
+      shippingEls.forEach(el => { el.textContent = message; });
+      totalEls.forEach(el => { el.textContent = '—'; });
+      if (mobileTotalEl) mobileTotalEl.textContent = '—';
+      updatePaywayInstallmentLabels(null);
+    };
+    // CABA (C) and Buenos Aires (B/GBA) are resolved by postal code. Every
+    // other Argentine province is resolved by province alone by the Transter
+    // rate table, so an empty postcode must not block its quotation.
+    const shippingProvinceRequiresPostcode = state => ['B', 'C'].includes(
+      `${state || ''}`.trim().toUpperCase()
+    );
+    const shippingAddressReadyForQuote = address => Boolean(address?.state)
+      && (!shippingProvinceRequiresPostcode(address.state) || Boolean(address.postcode));
+    const shippingAddressRequirementMessage = address => {
+      if (!address?.state) return 'Ingresá la provincia';
+      if (shippingProvinceRequiresPostcode(address.state) && !address.postcode) {
+        return 'Ingresá el código postal';
+      }
+      return '';
+    };
+    const refreshCheckoutShipping = (shippingAddress = normalizeCheckoutAddress(collectFieldValues('shipping')), billingAddress) => {
       const sequence = ++shippingUpdateSequence;
-      const cart = await storeApiFetch('/cart/update-customer', {
-        method: 'POST',
-        body: { shipping_address: shippingAddress }
+      if (!shippingAddressReadyForQuote(shippingAddress)) {
+        setShippingMessage(shippingAddressRequirementMessage(shippingAddress));
+        return Promise.resolve(null);
+      }
+      setShippingMessage('Calculando envío…');
+      // Serialize address writes to the same WooCommerce cart session.
+      const update = shippingUpdates.then(async () => {
+        if (sequence !== shippingUpdateSequence) return null;
+        const cart = await storeApiFetch('/cart/update-customer', {
+          method: 'POST',
+          body: {
+            shipping_address: shippingAddress,
+            ...(billingAddress ? { billing_address: billingAddress } : {})
+          }
+        });
+        if (sequence !== shippingUpdateSequence) return null;
+        commerceState.cart = cart;
+        updateOrderSummary(cart);
+        return cart;
+      }).catch(error => {
+        if (sequence === shippingUpdateSequence) setShippingMessage('No pudimos calcular el envío');
+        throw error;
       });
-      if (sequence !== shippingUpdateSequence) return commerceState.cart;
-      commerceState.cart = cart;
-      updateOrderSummary(cart);
-      return cart;
+      shippingUpdates = update.catch(() => {});
+      return update;
     };
 
-    const shippingProvinceInput = fields.get('shipping.state');
-    shippingProvinceInput?.addEventListener('change', () => {
-      void refreshCheckoutShipping().catch(() => {
-        // El checkout conserva el texto de espera si WooCommerce no pudo
-        // recalcular todavía; el intento vuelve a ocurrir al cambiar provincia.
-      });
+    checkoutForm?.addEventListener('input', event => {
+      if (!event.target.matches('[data-checkout-field="shipping.postcode"]')) return;
+      shippingUpdateSequence++;
+      const address = normalizeCheckoutAddress(collectFieldValues('shipping'));
+      if (!shippingAddressReadyForQuote(address)) {
+        setShippingMessage(shippingAddressRequirementMessage(address));
+      }
+    });
+    checkoutForm?.addEventListener('change', event => {
+      if (checkoutInProgress || !event.target.matches(
+        '[data-checkout-field="shipping.state"], [data-checkout-field="shipping.postcode"], [data-checkout-field="shipping.city"]'
+      )) return;
+      void refreshCheckoutShipping().catch(() => {});
     });
 
     mobileSummaryToggle?.addEventListener('click', () => {
@@ -5526,30 +5730,69 @@ ${renderFeaturedSetPriceHtml(pricing)}
         syncBillingVisibility();
       }
 
-      // El estado inicial de provincia es CABA; recalculamos para que el
-      // resumen y el total no queden en cero antes de enviar el formulario.
-      await refreshCheckoutShipping().catch(() => {});
+      if (cart?.needs_shipping !== false) await refreshCheckoutShipping().catch(() => {});
 
       trackGa4('beginCheckout', cart);
       trackMetaPixel('beginCheckout', cart);
     };
 
     if (checkoutForm) {
+      checkoutForm.addEventListener('invalid', event => {
+        event.preventDefault();
+        if (checkoutDialog.open) return;
+        const field = event.target;
+        const label = field.closest('label')?.querySelector('span')?.textContent?.trim();
+        const message = label && label.length < 60
+          ? `Revisá “${label}” para continuar con la compra.`
+          : 'Completá los campos obligatorios para continuar con la compra.';
+        showCheckoutFeedback('Falta completar un dato', message);
+        checkoutDialog.addEventListener('close', () => field.focus(), { once: true });
+      }, true);
       checkoutForm.addEventListener('submit', async (event) => {
         event.preventDefault();
-        if (statusEl) statusEl.textContent = 'Procesando pedido...';
+        if (checkoutInProgress || submitBtn?.disabled) return;
+        checkoutInProgress = true;
         if (submitBtn) submitBtn.disabled = true;
+        showCheckoutFeedback('Preparando tu pedido', 'Estamos revisando los datos de la compra.', 'busy');
 
-        const shipping_address = collectFieldValues('shipping');
+        const shippingFields = collectFieldValues('shipping');
+        const billingFieldValues = collectFieldValues('billing');
+        const shipping_address = normalizeCheckoutAddress(shippingFields);
         const contactEmail = fields.get('billing.email')?.value.trim() || '';
         const billing_address = sameAddressToggle?.checked
-          ? { ...shipping_address, email: contactEmail }
-          : collectFieldValues('billing');
+          ? normalizeCheckoutAddress({ ...shippingFields, email: contactEmail }, true)
+          : normalizeCheckoutAddress({ ...billingFieldValues, email: contactEmail }, true);
         const paymentMethod = paymentMethodInput?.value || paymentList?.querySelector('input[type="radio"]:checked')?.value || '';
         const createAccount = Boolean(createAccountToggle?.checked && !createAccountToggle?.disabled);
         const customerPassword = `${accountPasswordInput?.value || ''}`;
         let paymentData = [];
         let paymentDetail = '';
+        let shippingConfirmation;
+
+        try {
+          const previousCart = commerceState.cart;
+          if (previousCart?.needs_shipping !== false) {
+            const quotedCart = await refreshCheckoutShipping(shipping_address, billing_address);
+            const shipping = getCheckoutShipping(quotedCart);
+            if (shipping === null) {
+              throw new Error(quotedCart
+                ? 'No hay una tarifa automática para este destino. Revisá la provincia y el código postal o consultanos por el envío.'
+                : `${shippingAddressRequirementMessage(shipping_address) || 'Confirmá la provincia para calcular el envío.'}`);
+            }
+            const total = quotedCart.totals.total_price;
+            if (getCheckoutShipping(previousCart) !== shipping || previousCart?.totals?.total_price !== total) {
+              throw new Error('El total se actualizó. Revisalo antes de volver a confirmar la compra.');
+            }
+            if (quotedCart.extensions?.['horizon-fit-shipping']?.enabled) {
+              shippingConfirmation = { confirmed_total: total, confirmed_shipping: String(shipping) };
+            }
+          }
+        } catch (error) {
+          showCheckoutFeedback('Revisá el envío', error.message);
+          checkoutInProgress = false;
+          if (submitBtn) submitBtn.disabled = false;
+          return;
+        }
 
         try {
           if (createAccount && customerPassword.length < 8) {
@@ -5568,7 +5811,7 @@ ${renderFeaturedSetPriceHtml(pricing)}
               throw new Error('Ingresá una tarjeta válida y seleccioná la cantidad de cuotas.');
             }
             paymentDetail = checkoutPaywayInstallmentsLabel(paywayValue('installments'));
-            if (statusEl) statusEl.textContent = 'Validando la tarjeta de forma segura...';
+            showCheckoutFeedback('Validando la tarjeta', 'Estamos verificando los datos de forma segura.', 'busy');
             const token = await tokenizePaywayCard(paywayForm, currentPaywayConfig);
             const paymentMethodId = Number(token.paymentMethodId || paywayValue('card-type') || 0);
             if (!paymentMethodId) {
@@ -5583,12 +5826,13 @@ ${renderFeaturedSetPriceHtml(pricing)}
               { key: 'payway_gateway_cc_last_digits', value: token.lastDigits },
               { key: 'payway_gateway_cc_holder_door_number', value: paywayValue('door-number').replace(/\D/g, '') }
             ];
-            if (statusEl) statusEl.textContent = 'Procesando el pago...';
+            showCheckoutFeedback('Procesando el pago', 'Estamos esperando la respuesta de Payway.', 'busy');
           } else if (isMercadoPagoGatewayId(paymentMethod)) {
-            if (statusEl) statusEl.textContent = 'Preparando el pago con Mercado Pago...';
+            showCheckoutFeedback('Preparando Mercado Pago', 'Enseguida te vamos a redirigir al pago.', 'busy');
           }
         } catch (error) {
-          if (statusEl) statusEl.textContent = error.message || 'No pudimos validar la tarjeta.';
+          showCheckoutFeedback('Revisá los datos del pago', error.message || 'No pudimos validar la tarjeta.');
+          checkoutInProgress = false;
           if (submitBtn) submitBtn.disabled = false;
           return;
         }
@@ -5607,6 +5851,7 @@ ${renderFeaturedSetPriceHtml(pricing)}
           customer_note: customerNote,
           create_account: createAccount,
           customer_password: createAccount ? customerPassword : '',
+          ...(shippingConfirmation ? { extensions: { 'horizon-fit-shipping': shippingConfirmation } } : {}),
           additional_fields: {
             'horizon-fit-commerce/email-marketing': Boolean(sectionEl.querySelector('[name="email_marketing"]')?.checked)
           }
@@ -5618,21 +5863,38 @@ ${renderFeaturedSetPriceHtml(pricing)}
         trackMetaPixel('addPaymentInfo', checkoutAnalyticsCart, paymentMethod);
 
         try {
-          const response = await storeApiFetch('/checkout', { method: 'POST', body });
-          const paymentFailed = response?.payment_result?.payment_status === 'failure' || response?.status === 'failed';
+          const response = await storeApiFetch('/checkout', {
+            method: 'POST',
+            headers: { 'X-HF-Checkout-Attempt': checkoutAttemptId },
+            body
+          });
+          const paymentStatus = response?.payment_result?.payment_status;
+          if (!response?.order_id || !paymentStatus) throw new Error('Respuesta de checkout incompleta.');
+          if (paymentStatus === 'pending' && !response.payment_result.redirect_url && paymentMethod === PAYWAY_GATEWAY_ID) {
+            const orderUrl = response.order_id && response.order_key
+              ? buildCheckoutConfirmationUrl(response.order_id, response.order_key)
+              : '';
+            showCheckoutFeedback('Pago pendiente de confirmación', `El pago del pedido ${response.order_number || response.order_id} está pendiente. Revisá su estado antes de volver a pagar.`, 'notice', orderUrl);
+            return;
+          }
+          const paymentFailed = paymentStatus === 'failure' || response.status === 'failed';
           if (paymentFailed) {
             const details = Array.isArray(response?.payment_result?.payment_details)
               ? response.payment_result.payment_details
               : [];
             const paymentError = details.find(detail => ['errorMessage', 'messages'].includes(detail?.key))?.value;
-            throw new Error(decodeEntities(paymentError || 'El pago fue rechazado. Revisá los datos o intentá con otra tarjeta.'));
+            const error = new Error(decodeEntities(paymentError || 'El pago fue rechazado. Revisá los datos o intentá con otra tarjeta.'));
+            error.checkoutRejected = true;
+            throw error;
           }
+          if (!['success', 'pending'].includes(paymentStatus)) throw new Error('El servidor no pudo confirmar el pago.');
           rememberCheckoutOrder(response, {
             billingEmail: contactEmail,
             createAccount,
             paymentMethod,
             paymentDetail
           });
+          rememberCheckoutCartClear(response);
           if (createAccount && Number(response?.customer_id || 0) > 0) {
             trackGa4('signUp', response.order_id);
             trackMetaPixel('completeRegistration', response.order_id);
@@ -5642,6 +5904,14 @@ ${renderFeaturedSetPriceHtml(pricing)}
             trackMetaPixel('subscribe', 'checkout');
           }
           const redirectUrl = response?.payment_result?.redirect_url || '';
+          if (paymentStatus === 'success' && !redirectUrl) {
+            try {
+              await clearCheckoutCart();
+              clearCheckoutCartMarker();
+            } catch (error) {
+              console.warn('[HF PB] Could not clear the cart after confirmed payment:', error.message);
+            }
+          }
           if (redirectUrl && !isInternalOrderReceivedUrl(redirectUrl)) {
             window.location.assign(redirectUrl);
             return;
@@ -5650,14 +5920,40 @@ ${renderFeaturedSetPriceHtml(pricing)}
             window.location.assign(buildCheckoutConfirmationUrl(response.order_id, response.order_key));
             return;
           }
-          if (statusEl) {
-            statusEl.textContent = `Pedido ${response?.order_number || response?.order_id || ''} creado.`;
-          }
-          if (submitBtn) submitBtn.disabled = false;
+          const fallbackOrderUrl = response?.order_id && response?.order_key
+            ? buildCheckoutConfirmationUrl(response.order_id, response.order_key)
+            : '';
+          showCheckoutFeedback('Pedido creado', `El pedido ${response?.order_number || response?.order_id || ''} fue creado. Revisá su estado antes de volver a pagar.`, 'notice', fallbackOrderUrl);
         } catch (error) {
-          if (statusEl) statusEl.textContent = error.message || 'No pudimos completar el checkout.';
-          if (submitBtn) submitBtn.disabled = false;
+          if (error.checkoutCode === 'hf_checkout_shipping_changed') {
+            await refreshCheckoutShipping(shipping_address, billing_address).catch(() => {});
+            showCheckoutFeedback('Revisá el envío', error.message);
+            if (submitBtn) submitBtn.disabled = false;
+          } else if (error.checkoutLocked) {
+            const orderLabel = error.checkoutOrderId ? ` Pedido #${error.checkoutOrderId}.` : '';
+            const orderUrl = error.checkoutOrderId && error.checkoutOrderKey
+              ? buildCheckoutConfirmationUrl(error.checkoutOrderId, error.checkoutOrderKey)
+              : '';
+            showCheckoutFeedback('Ya hay un pago iniciado', `${error.message}${orderLabel}`, 'error', orderUrl);
+          } else if (error.checkoutRejected) {
+            let message = error.message;
+            if (error.checkoutCode.includes('out_of_stock')) {
+              message = 'Este producto ya no tiene stock disponible. Revisá el carrito antes de continuar.';
+            } else if (error.checkoutCode === 'rest_invalid_param' || error.checkoutCode === 'woocommerce_rest_invalid_address') {
+              message = /billing_address/.test(error.message)
+                ? 'Revisá la dirección de facturación. Hay un dato faltante o inválido.'
+                : 'Revisá la dirección de entrega y los datos del pedido. Hay un dato faltante o inválido.';
+            } else if (error.checkoutCode === 'woocommerce_rest_cart_empty') {
+              message = 'El carrito está vacío. Volvé a la tienda y agregá un producto antes de pagar.';
+            }
+            showCheckoutFeedback('No pudimos completar la compra', message);
+            if (submitBtn) submitBtn.disabled = false;
+          } else {
+            showCheckoutFeedback('No pudimos confirmar el pago', 'El pedido podría haberse creado. Si ya enviaste el pago, revisá su estado antes de volver a intentar.');
+            if (submitBtn) submitBtn.disabled = false;
+          }
         } finally {
+          checkoutInProgress = false;
           if (paymentMethod === PAYWAY_GATEWAY_ID) {
             paymentList?.querySelectorAll('[data-payway-field="card-number"], [data-payway-field="security-code"]').forEach(field => {
               field.value = '';
@@ -5667,7 +5963,12 @@ ${renderFeaturedSetPriceHtml(pricing)}
       });
     }
 
-    await refreshCheckout();
+    try {
+      await refreshCheckout();
+    } catch (error) {
+      if (submitBtn) submitBtn.disabled = true;
+      showCheckoutFeedback('No pudimos cargar el checkout', 'Actualizá la página para recuperar el carrito. Si ya enviaste un pago, revisá el pedido antes de volver a intentarlo.');
+    }
   };
 
   const renderLostPasswordPage = (root, html) => {

@@ -42,6 +42,8 @@ define('WP_REST_ALLOWED_HOSTS', array('localhost:8089', 'localhost:8088', '187.1
 define('COOKIE_DOMAIN', false);
 define('FS_METHOD', 'direct');
 define('WP_MEMORY_LIMIT', '256M');
+define('HF_COMMERCE_TRANSTER_RATES_ENABLED', getenv('HF_COMMERCE_TRANSTER_RATES_ENABLED') === 'true');
+define('HF_COMMERCE_TRANSTER_ZONES_FILE', getenv('HF_COMMERCE_TRANSTER_ZONES_FILE') ?: '');
 
 if ( ! defined( 'ABSPATH' ) ) {
   define( 'ABSPATH', __DIR__ . '/' );
