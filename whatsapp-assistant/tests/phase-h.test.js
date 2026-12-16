@@ -46,38 +46,69 @@ test('telegram alerts are persistent, idempotent and bounded to three attempts',
 
 test('complaints do not create a handoff, while an explicit human request does', () => {
   assert.equal(hasExplicitHumanRequest('Tengo una queja'), false);
+  assert.equal(hasExplicitHumanRequest('¿Vos me estás tomando el pelo?'), false);
   assert.equal(hasExplicitHumanRequest('Sos un bot, no entendés nada'), false);
   assert.equal(hasExplicitHumanRequest('Quiero hablar con una persona'), true);
   assert.equal(hasExplicitHumanRequest('Pasame con alguien del equipo'), true);
   assert.equal(hasExplicitHumanRequest('Atendeme vos'), false);
 });
 
-test('a normal message resumes a pending handoff without overriding an operator', () => {
+test('the real handoff regression stays conversational, resumes, and respects an operator takeover', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-handoff-recovery-'));
   const conversationsUrl = new URL('../src/core/conversations.js', import.meta.url).href;
   const storeUrl = new URL('../src/store.js', import.meta.url).href;
+  const stateUrl = new URL('../src/core/conversation-state.js', import.meta.url).href;
   const script = `
     import { ingestInboundMessage, flushConversation } from ${JSON.stringify(conversationsUrl)};
-    import { loadState } from ${JSON.stringify(storeUrl)};
-    const first = ingestInboundMessage({ tenantId: 'horizon-fit', channel: 'simulator', externalUserId: 'handoff-customer', text: 'Quiero hablar con una persona', messageId: 'handoff-1' });
-    await flushConversation(first.conversationId);
+    import { loadState, mutate } from ${JSON.stringify(storeUrl)};
+    import { applyConversationAction } from ${JSON.stringify(stateUrl)};
+    const customer = 'handoff-customer';
+    const turns = [
+      ['Hola', 'handoff-1'],
+      ['¿Vos me estás tomando el pelo?', 'handoff-2'],
+      ['Atendeme vos', 'handoff-3'],
+      ['Hola', 'handoff-4'],
+      ['Hey', 'handoff-5'],
+      ['Le estoy hablando al bot no me da bola', 'handoff-6'],
+    ];
+    let first = null;
+    for (const [text, messageId] of turns) {
+      const event = ingestInboundMessage({ tenantId: 'horizon-fit', channel: 'simulator', externalUserId: customer, text, messageId });
+      first ||= event;
+      await flushConversation(event.conversationId);
+      const state = loadState();
+      const conversation = state.conversations.find((item) => item.id === event.conversationId);
+      if (conversation.humanState !== 'assistant' || conversation.assistantEnabled !== true) throw new Error('unexpected_handoff:' + text);
+    }
     let state = loadState();
-    let conversation = state.conversations.find((item) => item.id === first.conversationId);
+    let outbound = state.messages.filter((item) => item.conversationId === first.conversationId && item.direction === 'outbound');
+    if (outbound.length !== turns.length) throw new Error('expected_conversational_replies');
+    const humanRequest = ingestInboundMessage({ tenantId: 'horizon-fit', channel: 'simulator', externalUserId: customer, text: 'Quiero hablar con una persona', messageId: 'handoff-7' });
+    await flushConversation(humanRequest.conversationId);
+    state = loadState();
+    let conversation = state.conversations.find((item) => item.id === humanRequest.conversationId);
     if (conversation.humanState !== 'pending' || conversation.assistantEnabled !== false) throw new Error('handoff_not_pending');
-    const second = ingestInboundMessage({ tenantId: 'horizon-fit', channel: 'simulator', externalUserId: 'handoff-customer', text: 'Hola, atendeme vos', messageId: 'handoff-2' });
+    const resumed = ingestInboundMessage({ tenantId: 'horizon-fit', channel: 'simulator', externalUserId: customer, text: 'Atendeme vos', messageId: 'handoff-8' });
     state = loadState();
-    conversation = state.conversations.find((item) => item.id === second.conversationId);
+    conversation = state.conversations.find((item) => item.id === resumed.conversationId);
     if (conversation.humanState !== 'assistant' || conversation.assistantEnabled !== true) throw new Error('assistant_not_resumed');
-    await flushConversation(second.conversationId);
+    await flushConversation(resumed.conversationId);
     state = loadState();
-    const outbound = state.messages.filter((item) => item.conversationId === second.conversationId && item.direction === 'outbound');
-    if (outbound.length !== 2) throw new Error('expected_two_replies');
-    console.log(JSON.stringify({ replies: outbound.length, assistant: state.conversations.find((item) => item.id === second.conversationId).assistantEnabled }));
+    outbound = state.messages.filter((item) => item.conversationId === resumed.conversationId && item.direction === 'outbound');
+    if (outbound.length !== turns.length + 2) throw new Error('expected_resumed_reply');
+    mutate((current) => { applyConversationAction(current.conversations.find((item) => item.id === resumed.conversationId), 'takeover', new Date().toISOString()); return current; });
+    const operatorOwned = ingestInboundMessage({ tenantId: 'horizon-fit', channel: 'simulator', externalUserId: customer, text: 'Hola', messageId: 'handoff-9' });
+    await flushConversation(operatorOwned.conversationId);
+    state = loadState();
+    conversation = state.conversations.find((item) => item.id === operatorOwned.conversationId);
+    outbound = state.messages.filter((item) => item.conversationId === operatorOwned.conversationId && item.direction === 'outbound');
+    if (conversation.humanState !== 'human' || conversation.assistantEnabled !== false || outbound.length !== turns.length + 2) throw new Error('operator_takeover_was_overridden');
+    console.log(JSON.stringify({ replies: outbound.length, resumed: true, operatorProtected: true }));
   `;
   try {
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env: { ...process.env, AI_PROVIDER: 'mock', OPENAI_API_KEY: '', WHATSAPP_ACCESS_TOKEN: '', META_APP_SECRET: '' }, encoding: 'utf8', timeout: 15_000 });
     assert.equal(result.status, 0, result.stderr + '\n' + result.stdout);
-    assert.deepEqual(JSON.parse(result.stdout.trim().split('\n').at(-1)), { replies: 2, assistant: true });
+    assert.deepEqual(JSON.parse(result.stdout.trim().split('\n').at(-1)), { replies: 8, resumed: true, operatorProtected: true });
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
