@@ -199,7 +199,20 @@ async function api(req, res, url) {
   }
   if (req.method === 'POST' && conversationMatch) {
     const { data } = await parseBody(req); const conversation = findConversation(state, conversationMatch[1]); if (!conversation) return send(res, 404, { error: 'not_found' });
-    if (data.action === 'toggle-assistant') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); applyConversationAction(item, data.enabled ? 'reactivate' : 'pause', helpers.now()); if (!data.enabled) supersedePendingAssistantReplies(current, item.id); return item; }));
+    if (data.action === 'toggle-assistant') return send(res, 200, mutate((current) => {
+      const item = findConversation(current, conversation.id);
+      const at = helpers.now();
+      if (data.enabled) {
+        const skipped = discardPendingAssistantWork(current, item.id, at);
+        applyConversationAction(item, 'reactivate', at);
+        current.audit ||= [];
+        current.audit.push({ id: helpers.id('audit'), tenantId, conversationId: item.id, action: 'assistant_reactivated_without_replay', actor: 'dashboard', skippedPendingMessages: skipped, createdAt: at });
+      } else {
+        applyConversationAction(item, 'pause', at);
+        supersedePendingAssistantReplies(current, item.id);
+      }
+      return item;
+    }));
     if (data.action === 'handoff') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); const at = helpers.now(); applyConversationAction(item, 'handoff', at); current.alerts ||= []; if (!current.alerts.some((alert) => alert.conversationId === item.id && alert.type === 'human_handoff' && alert.status === 'open')) current.alerts.push({ id: helpers.id('alert'), tenantId, conversationId: item.id, type: 'human_handoff', priority: 'high', status: 'open', title: 'La conversación fue derivada a una persona', message: 'Un operador solicitó atención humana para esta conversación.', createdAt: at, acknowledgedAt: null, acknowledgedBy: null }); enqueueTelegramAlertInState(current, { tenantId, conversationId: item.id, type: 'human_handoff', title: 'Nueva solicitud de atención humana', text: 'Un operador derivó una conversación para atención humana.', dedupeKey: `handoff:${item.id}` }); current.audit ||= []; current.audit.push({ id: helpers.id('audit'), tenantId, conversationId: item.id, action: 'human_handoff_requested', actor: 'dashboard', createdAt: at }); supersedePendingAssistantReplies(current, item.id); return item; }));
     if (data.action === 'takeover' || data.action === 'pause' || data.action === 'resolve' || data.action === 'reopen' || data.action === 'close') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); applyConversationAction(item, data.action, helpers.now()); if (['takeover', 'pause', 'resolve', 'close', 'reopen'].includes(data.action)) supersedePendingAssistantReplies(current, item.id); return item; }));
     if (data.action === 'reactivate') {
