@@ -5579,9 +5579,9 @@ ${renderFeaturedSetPriceHtml(pricing)}
       } else if (shippingValue !== null) {
         shippingText = shippingValue === 0 ? 'Envío gratis' : formatStoreMoney(shippingValue, currency);
       } else if (cart?.extensions?.['horizon-fit-shipping']?.requires_cpa) {
-        shippingText = 'Estimado $14.520 · ingresá el CPA o consultanos para confirmar el envío';
+        shippingText = 'Falta confirmar cotización GBA';
       } else if (cart?.extensions?.['horizon-fit-shipping']?.unmapped_ba_postcode) {
-        shippingText = 'Estimado $14.520 · consultanos para confirmar la zona';
+        shippingText = 'Falta confirmar la zona de envío';
       } else if (shippingAddress.state && shippingAddressReadyForQuote(shippingAddress)) {
         shippingText = 'Este destino requiere cotización';
       }
@@ -5610,10 +5610,9 @@ ${renderFeaturedSetPriceHtml(pricing)}
       if (mobileTotalEl) mobileTotalEl.textContent = '—';
       updatePaywayInstallmentLabels(null);
     };
-    // CABA (C) and Buenos Aires (B/GBA) are resolved by postal code. Every
-    // other Argentine province is resolved by province alone by the Transter
-    // rate table, so an empty postcode must not block its quotation.
-    const shippingProvinceRequiresPostcode = state => ['B', 'C'].includes(
+    // Buenos Aires needs a postcode to distinguish GBA from the interior.
+    // CABA and the other provinces have a province-wide rate.
+    const shippingProvinceRequiresPostcode = state => ['B'].includes(
       `${state || ''}`.trim().toUpperCase()
     );
     const shippingAddressReadyForQuote = address => Boolean(address?.state)
@@ -5621,9 +5620,7 @@ ${renderFeaturedSetPriceHtml(pricing)}
     const shippingAddressRequirementMessage = address => {
       if (!address?.state) return 'Ingresá la provincia';
       if (shippingProvinceRequiresPostcode(address.state) && !address.postcode) {
-        return `${address.state}`.toUpperCase() === 'B'
-          ? 'Estimado $14.520 · ingresá el código postal para fijar el precio'
-          : 'Ingresá el código postal';
+        return 'Ingresá el código postal';
       }
       return '';
     };
@@ -5783,10 +5780,10 @@ ${renderFeaturedSetPriceHtml(pricing)}
             if (shipping === null) {
               const shippingStatus = quotedCart?.extensions?.['horizon-fit-shipping'];
               if (shippingStatus?.requires_cpa) {
-                throw new Error('Este código postal abarca más de una zona de GBA. Ingresá el CPA completo o contactanos para confirmar el envío.');
+                throw new Error('Falta confirmar la cotización GBA para este código postal. Contactanos con la localidad y el CPA completo antes de finalizar.');
               }
               if (shippingStatus?.unmapped_ba_postcode) {
-                throw new Error('No pudimos confirmar la zona de este código postal bonaerense. Contactanos antes de finalizar el pedido.');
+                throw new Error('Falta confirmar la zona de este código postal bonaerense. Contactanos con la localidad y el CPA completo antes de finalizar.');
               }
               throw new Error(quotedCart
                 ? 'No hay una tarifa automática para este destino. Revisá la provincia y el código postal o consultanos por el envío.'

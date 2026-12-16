@@ -184,9 +184,10 @@ function hf_commerce_transter_postal_zones() {
 function hf_commerce_transter_quote($destination) {
     $country = strtoupper(trim((string) ($destination['country'] ?? '')));
     $province = strtoupper(trim((string) ($destination['state'] ?? '')));
-    $postcode = hf_commerce_transter_postcode($province, (string) ($destination['postcode'] ?? ''));
-    $needs_postcode = in_array($province, array('B', 'C'), true);
-    if ($country !== 'AR' || ($needs_postcode && $postcode === '')) {
+    $raw_postcode = trim((string) ($destination['postcode'] ?? ''));
+    $postcode = hf_commerce_transter_postcode($province, $raw_postcode);
+    if ($country !== 'AR' || ($province === 'B' && $postcode === '')
+        || ($province === 'C' && $raw_postcode !== '' && $postcode === '')) {
         return null;
     }
 
@@ -199,7 +200,7 @@ function hf_commerce_transter_quote($destination) {
         $cp4 = strlen($postcode) === 4 ? $postcode : substr($postcode, 1, 4);
         // A Buenos Aires postcode cannot be priced as a CABA delivery just
         // because the customer selected CABA in the province field.
-        if ((int) $cp4 < 1000 || (int) $cp4 > 1499) {
+        if ($postcode !== '' && ((int) $cp4 < 1000 || (int) $cp4 > 1499)) {
             return null;
         }
         $zone = 'caba';

@@ -184,6 +184,7 @@ touch($enable_file);
 $caba = quote('C', 'C1000ABC', $token);
 expect(true, $caba['extensions']['horizon-fit-shipping']['enabled'], 'Active tariff contract');
 expect_shipping($caba, 530300, 111363);
+expect_shipping(quote('C', '', $token), 530300, 111363);
 expect_shipping(quote('C', '1425', $token), 530300, 111363);
 foreach (array(
     array('B', '1804', 1200000, 252000),
@@ -302,8 +303,18 @@ foreach (array(
 expect(true, hf_commerce_transter_requires_cpa(address('B', '1804')), 'Shared GBA postcode needs CPA');
 $shared = quote('B', '1804', $token);
 expect(array(), $shared['shipping_rates'][0]['shipping_rates'] ?? array(), 'Shared GBA postcode has no final rate');
-expect(true, $shared['extensions']['horizon-fit-shipping']['requires_cpa'], 'Shared postcode shown as provisional');
+expect(true, $shared['extensions']['horizon-fit-shipping']['requires_cpa'], 'Shared postcode requires zone confirmation');
+expect(null, hf_commerce_transter_quote(address('B', 'B1804ABC')), 'Unknown CPA does not guess a GBA ring');
+foreach (array(
+    '1731', '1735', '1737', '1741', '1755', '1759', '1765', '1768',
+    '1770', '1772', '1778', '1980', '1981', '1982', '1983', '1985',
+    '1986', '2763', '2764', '2801', '2802', '2805', '2806', '2808',
+    '2812', '2813', '2814', '2815', '6601', '6608', '6703', '6712',
+    '7130', '7220', '7223', '7226', '7228', '7247',
+) as $possible_gba_cp) {
+    expect(null, hf_commerce_transter_quote(address('B', $possible_gba_cp)), 'Possible GBA cannot use interior rate: ' . $possible_gba_cp);
+}
 $unknown = quote('B', '9999', $token);
-expect(true, $unknown['extensions']['horizon-fit-shipping']['unmapped_ba_postcode'], 'Unknown BA postcode shown as provisional');
+expect(true, $unknown['extensions']['horizon-fit-shipping']['unmapped_ba_postcode'], 'Unknown BA postcode requires zone confirmation');
 
 echo "PASS: legacy, five zones, CPA precedence, postal recalc, fixed weight, free shipping, coupons, stale quote, persisted order, invalid tax and conflicting map.\n";
