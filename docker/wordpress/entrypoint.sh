@@ -40,6 +40,14 @@ if [ -f /wp-config-sample.php ] && [ -f /var/www/html/wp-config.php ]; then
   fi
 fi
 
+# WordPress (uid 33) and WP-CLI (uid 82) both regenerate these published caches.
+# The bind-mounted directories can be created by root during deployment; make
+# their directories writable by both processes without changing uploaded media.
+for cache_dir in /var/www/html/wp-content/uploads/horizon-fit-cache /var/www/html/wp-content/uploads/horizon-fit-seo; do
+  mkdir -p "$cache_dir"
+  find "$cache_dir" -type d -exec chown 33:82 {} + -exec chmod 775 {} +
+done
+
 # Habilitar módulos de Apache necesarios para CORS y rewrite (idempotente).
 # Sin mod_headers, los Header set del vhost se ignoran y el SPA (:8088) no
 # puede leer datos/imágenes de WordPress (:8089) por bloqueo CORS.
