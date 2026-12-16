@@ -6,7 +6,8 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-Environment=HF_REPO_DIR=/root/horizon-fit
+Environment=HF_REPO_DIR=/root/horizon-fit-source
+Environment=HF_RELEASE_DIR=/root/horizon-fit
 ExecStart=/usr/bin/bash /root/horizon-fit/scripts/deploy-vps.sh
 Nice=10
 

@@ -1,51 +1,52 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-REPO_DIR="${HF_REPO_DIR:-/root/horizon-fit}"
+REPO_DIR="${HF_REPO_DIR:-/root/horizon-fit-source}"
+RELEASE_DIR="${HF_RELEASE_DIR:-/root/horizon-fit}"
 BRANCH="${HF_DEPLOY_BRANCH:-main}"
-CACHE_FILE="backend/wordpress/wp-content/uploads/horizon-fit-cache/featured-products.json"
-PRODUCT_REDIRECT_MAP="backend/wordpress/wp-content/uploads/horizon-fit-seo/product-redirects.map"
+PROJECT="${HF_COMPOSE_PROJECT_NAME:-horizon-fit}"
+BACKUP_DIR="${HF_DEPLOY_BACKUP_DIR:-/root/hf-shipping-releases/deploy-history}"
 
 exec 9>/run/lock/horizon-fit-deploy.lock
 flock -n 9 || exit 0
 
-cd "$REPO_DIR"
-git fetch --quiet origin "$BRANCH"
+test -d "$REPO_DIR/.git"
+test -d "$RELEASE_DIR"
+git -C "$REPO_DIR" diff --quiet
+git -C "$REPO_DIR" diff --cached --quiet
+git -C "$REPO_DIR" fetch --quiet origin "$BRANCH"
+git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH"
 
-local_commit="$(git rev-parse HEAD)"
-remote_commit="$(git rev-parse "origin/$BRANCH")"
-if [[ "$local_commit" == "$remote_commit" ]]; then
+commit="$(git -C "$REPO_DIR" rev-parse HEAD)"
+deployed="$(cat "$RELEASE_DIR/.deployed-commit" 2>/dev/null || true)"
+if [[ "$commit" == "$deployed" ]]; then
   exit 0
 fi
 
-# Esta caché es regenerada por WordPress y por eso siempre aparece modificada
-# en producción. Es el único cambio local que el despliegue puede descartar.
-git restore -- "$CACHE_FILE" 2>/dev/null || true
-git restore -- "$PRODUCT_REDIRECT_MAP" 2>/dev/null || true
-
-# `git merge --ff-only` conserva modificaciones operativas de la VPS (uploads,
-# logs, etc.). Si un commit remoto intentara pisar alguna, Git aborta antes de
-# escribir y el sitio continúa con la versión anterior.
-if ! git merge --ff-only "origin/$BRANCH"; then
-  echo "Deploy cancelado de forma segura: un cambio remoto entra en conflicto con archivos locales." >&2
-  git status --short >&2
-  exit 1
+mkdir -p "$BACKUP_DIR/$commit/deleted"
+if [[ -n "$deployed" ]] && git -C "$REPO_DIR" cat-file -e "$deployed^{commit}" 2>/dev/null; then
+  while IFS= read -r -d '' removed; do
+    # Uploads are persistent store data even when old commits tracked them.
+    [[ "$removed" == backend/wordpress/wp-content/uploads/* ]] && continue
+    if [[ -f "$RELEASE_DIR/$removed" ]]; then
+      mkdir -p "$BACKUP_DIR/$commit/deleted/$(dirname "$removed")"
+      cp -a "$RELEASE_DIR/$removed" "$BACKUP_DIR/$commit/deleted/$removed"
+      rm -- "$RELEASE_DIR/$removed"
+    fi
+  done < <(git -C "$REPO_DIR" diff --name-only --diff-filter=D -z "$deployed" "$commit")
 fi
 
-# Compose sólo recrea servicios cuya configuración cambió. Los archivos del
-# código se ven inmediatamente a través de bind mounts de directorio.
-docker compose up -d --remove-orphans
+git -C "$REPO_DIR" archive "$commit" | tar -x -C "$RELEASE_DIR"
+shopt -s nullglob
+for obsolete in "$RELEASE_DIR"/design-system/page-builder-*.js; do
+  mkdir -p "$BACKUP_DIR/$commit/obsolete-page-builders"
+  mv -- "$obsolete" "$BACKUP_DIR/$commit/obsolete-page-builders/"
+done
+shopt -u nullglob
 
-# Git crea el mapa con el usuario del deploy. WordPress debe poder renovarlo
-# cuando cambie el slug de un producto desde el panel.
-# Los contenedores WordPress (uid 33) y WP-CLI (uid 82) comparten este único
-# artefacto; ambos necesitan poder reemplazarlo al regenerar SEO.
-chmod 666 "$PRODUCT_REDIRECT_MAP" 2>/dev/null || true
-
-# Git puede reemplazar el inode de spa.conf. Un simple reload conservaría el
-# archivo antiguo del bind mount, por eso se recrea únicamente el storefront.
-# WordPress, la base y los procesos de pedidos permanecen intactos.
-docker compose up -d --no-deps --force-recreate spa
+cd "$RELEASE_DIR"
+docker compose -p "$PROJECT" up -d --remove-orphans
+docker compose -p "$PROJECT" up -d --no-deps --force-recreate wordpress spa wpcli
 
 for _ in {1..30}; do
   if docker inspect -f '{{.State.Running}}' horizon-fit-wpcli 2>/dev/null | grep -q true; then
@@ -59,13 +60,9 @@ if (function_exists("hf_regenerate_featured_products_cache")) { hf_regenerate_fe
 if (function_exists("hf_regenerate_sections_cache")) { hf_regenerate_sections_cache(); }
 if (function_exists("hf_regenerate_menu_cache")) { hf_regenerate_menu_cache(); }
 if (function_exists("hf_regenerate_storefront_seo_cache")) { hf_regenerate_storefront_seo_cache(); }
-if (function_exists("hf_search_regenerate_commerce_artifacts")) {
-    $merchant_report = hf_search_regenerate_commerce_artifacts();
-    if (is_array($merchant_report)) {
-        echo "Search/Merchant: " . (int) $merchant_report["ready"] . " listos, " . (int) $merchant_report["blocked"] . " bloqueados.\n";
-    }
-}
+if (function_exists("hf_search_regenerate_commerce_artifacts")) { hf_search_regenerate_commerce_artifacts(); }
 echo "Horizon Fit actualizado y caches regeneradas.\n";
 '
 
-echo "Deploy completo: $(git rev-parse --short HEAD)"
+printf '%s' "$commit" > .deployed-commit
+echo "Deploy completo: $commit"
