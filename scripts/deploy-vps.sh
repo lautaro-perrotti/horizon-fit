@@ -44,6 +44,21 @@ for obsolete in "$RELEASE_DIR"/design-system/page-builder-*.js; do
 done
 shopt -u nullglob
 
+# These are preserved outside the served tree. The tracked Payway copy now
+# lives at the plugin path WordPress actually loads.
+for legacy in \
+  backend/wordpress/wp-content/plugins/payway-woocommerce/wc-gateway-payway \
+  backend/wordpress/wp-content/plugins/horizon-fit-commerce/inspect-order.php \
+  backend/wordpress/wp-content/plugins/horizon-fit-commerce/inspect-orders.php \
+  backend/wordpress/wp-content/plugins/wp_die_log.txt \
+  .rollback-index-20261204.html \
+  .rollback-page-builder-before-926.js; do
+  if [[ -e "$RELEASE_DIR/$legacy" ]]; then
+    mkdir -p "$BACKUP_DIR/$commit/retired/$(dirname "$legacy")"
+    mv -- "$RELEASE_DIR/$legacy" "$BACKUP_DIR/$commit/retired/$legacy"
+  fi
+done
+
 cd "$RELEASE_DIR"
 docker compose -p "$PROJECT" up -d --remove-orphans
 docker compose -p "$PROJECT" up -d --no-deps --force-recreate wordpress spa wpcli
