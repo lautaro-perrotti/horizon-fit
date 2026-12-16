@@ -47,6 +47,11 @@ for cache_dir in /var/www/html/wp-content/uploads/horizon-fit-cache /var/www/htm
   mkdir -p "$cache_dir"
   find "$cache_dir" -type d -exec chown 33:82 {} + -exec chmod 775 {} +
 done
+redirect_map=/var/www/html/wp-content/uploads/horizon-fit-seo/product-redirects.map
+if [ -f "$redirect_map" ]; then
+  chown 33:82 "$redirect_map"
+  chmod 664 "$redirect_map"
+fi
 
 # Habilitar módulos de Apache necesarios para CORS y rewrite (idempotente).
 # Sin mod_headers, los Header set del vhost se ignoran y el SPA (:8088) no
