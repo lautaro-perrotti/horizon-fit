@@ -33,7 +33,7 @@ if [[ -n "$deployed" ]] && git -C "$REPO_DIR" cat-file -e "$deployed^{commit}" 2
       cp -a "$RELEASE_DIR/$removed" "$BACKUP_DIR/$commit/deleted/$removed"
       rm -- "$RELEASE_DIR/$removed"
     fi
-  done < <(git -C "$REPO_DIR" diff --name-only --diff-filter=D -z "$deployed" "$commit")
+  done < <(git -C "$REPO_DIR" diff --no-renames --name-only --diff-filter=D -z "$deployed" "$commit")
 fi
 
 git -C "$REPO_DIR" archive "$commit" | tar -x -C "$RELEASE_DIR"
