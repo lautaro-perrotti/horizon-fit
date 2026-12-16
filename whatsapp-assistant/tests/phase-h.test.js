@@ -7,6 +7,7 @@ import path from 'node:path';
 import { applyConversationAction, hasExplicitHumanRequest, normalizeConversationState } from '../src/core/conversation-state.js';
 import { enqueueTelegramAlertInState, testing as telegramTesting } from '../src/notifications/telegram.js';
 import { pendingInboundBatch } from '../src/core/conversations.js';
+import { discardPendingAssistantWork } from '../src/core/reply-queue.js';
 
 test('pausing a channel is separate from receiving inbound messages', () => {
   const state = {
@@ -51,6 +52,21 @@ test('complaints do not create a handoff, while an explicit human request does',
   assert.equal(hasExplicitHumanRequest('Quiero hablar con una persona'), true);
   assert.equal(hasExplicitHumanRequest('Pasame con alguien del equipo'), true);
   assert.equal(hasExplicitHumanRequest('Atendeme vos'), false);
+});
+
+test('manual reactivation discards historical pending work instead of replaying it', () => {
+  const state = {
+    conversations: [{ id: 'conv_legacy', agentPending: true, agentPendingMessageIds: ['m_old'] }],
+    messages: [
+      { id: 'm_old', conversationId: 'conv_legacy', direction: 'inbound', text: 'mensaje viejo' },
+      { id: 'm_done', conversationId: 'conv_legacy', direction: 'inbound', text: 'ya procesado', agentProcessedAt: '2026-12-16T00:00:00.000Z' },
+    ],
+  };
+  const skipped = discardPendingAssistantWork(state, 'conv_legacy', '2026-12-16T01:00:00.000Z');
+  assert.equal(skipped, 1);
+  assert.equal(state.messages[0].agentProcessingOutcome, 'skipped');
+  assert.equal(state.conversations[0].agentPending, false);
+  assert.deepEqual(state.conversations[0].agentPendingMessageIds, []);
 });
 
 test('the real handoff regression stays conversational, resumes, and respects an operator takeover', () => {

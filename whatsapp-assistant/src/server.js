@@ -12,7 +12,7 @@ import { getChannelAdapter, getChannelCatalog, isDispatchableChannel } from './c
 import { resolveWhatsAppSendIdentifiers } from './channels/whatsapp-identifiers.js';
 import { closeRealtimeClient, subscribeRealtime } from './realtime.js';
 import { enqueueOutbound, retryOutbound, startOutboxWorker } from './outbox.js';
-import { supersedePendingAssistantReplies } from './core/reply-queue.js';
+import { discardPendingAssistantWork, supersedePendingAssistantReplies } from './core/reply-queue.js';
 import { validateEditableSettings } from './core/settings-policy.js';
 import { authenticateRequest, checkLoginAttempt, clearLoginAttempts, createSessionValue, getAuthMode, sessionCookie, verifyLogin, recordLoginFailure } from './auth.js';
 import { applyConversationAction, conversationProfile, displayChannel, matchesConversationFilters, normalizeConversationState } from './core/conversation-state.js';
@@ -202,7 +202,22 @@ async function api(req, res, url) {
     if (data.action === 'toggle-assistant') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); applyConversationAction(item, data.enabled ? 'reactivate' : 'pause', helpers.now()); if (!data.enabled) supersedePendingAssistantReplies(current, item.id); return item; }));
     if (data.action === 'handoff') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); const at = helpers.now(); applyConversationAction(item, 'handoff', at); current.alerts ||= []; if (!current.alerts.some((alert) => alert.conversationId === item.id && alert.type === 'human_handoff' && alert.status === 'open')) current.alerts.push({ id: helpers.id('alert'), tenantId, conversationId: item.id, type: 'human_handoff', priority: 'high', status: 'open', title: 'La conversación fue derivada a una persona', message: 'Un operador solicitó atención humana para esta conversación.', createdAt: at, acknowledgedAt: null, acknowledgedBy: null }); enqueueTelegramAlertInState(current, { tenantId, conversationId: item.id, type: 'human_handoff', title: 'Nueva solicitud de atención humana', text: 'Un operador derivó una conversación para atención humana.', dedupeKey: `handoff:${item.id}` }); current.audit ||= []; current.audit.push({ id: helpers.id('audit'), tenantId, conversationId: item.id, action: 'human_handoff_requested', actor: 'dashboard', createdAt: at }); supersedePendingAssistantReplies(current, item.id); return item; }));
     if (data.action === 'takeover' || data.action === 'pause' || data.action === 'resolve' || data.action === 'reopen' || data.action === 'close') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); applyConversationAction(item, data.action, helpers.now()); if (['takeover', 'pause', 'resolve', 'close', 'reopen'].includes(data.action)) supersedePendingAssistantReplies(current, item.id); return item; }));
-    if (data.action === 'reactivate') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); applyConversationAction(item, 'reactivate', helpers.now()); for (const alert of current.alerts.filter((entry) => entry.conversationId === item.id && entry.type === 'human_handoff' && entry.status === 'open')) { alert.status = 'acknowledged'; alert.acknowledgedAt = helpers.now(); alert.acknowledgedBy = 'system'; } return item; }));
+    if (data.action === 'reactivate') {
+      const live = loadState();
+      const liveConversation = findConversation(live, conversation.id);
+      const operatorMessage = live.messages.some((message) => message.conversationId === conversation.id && message.direction === 'outbound' && message.source === 'operator');
+      if (liveConversation?.humanState === 'human' && (liveConversation.assignedTo || liveConversation.handoffTakenAt || operatorMessage)) return send(res, 409, { error: 'operator_ownership_active', message: 'La conversación tiene intervención humana registrada; el operador debe liberar el caso antes de reactivar la IA.' });
+      return send(res, 200, mutate((current) => {
+        const item = findConversation(current, conversation.id);
+        const at = helpers.now();
+        const skipped = discardPendingAssistantWork(current, item.id, at);
+        applyConversationAction(item, 'reactivate', at);
+        current.audit ||= [];
+        current.audit.push({ id: helpers.id('audit'), tenantId, conversationId: item.id, action: 'assistant_reactivated_without_replay', actor: 'dashboard', skippedPendingMessages: skipped, createdAt: at });
+        for (const alert of current.alerts.filter((entry) => entry.conversationId === item.id && entry.type === 'human_handoff' && entry.status === 'open')) { alert.status = 'acknowledged'; alert.acknowledgedAt = at; alert.acknowledgedBy = 'system'; }
+        return item;
+      }));
+    }
     if (data.action === 'mark-read' || data.action === 'mark-unread') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); item.unread = data.action === 'mark-read' ? 0 : Math.max(1, Number(item.unread || 0)); item.updatedAt = helpers.now(); return item; }));
     if (data.action === 'retry-delivery') { const messageId = String(data.messageId || ''); if (!messageId) return send(res, 400, { error: 'message_id_required' }); const result = await retryOutbound(messageId, { tenantId, conversationId: conversation.id }); return send(res, result.ok === false ? 404 : 200, result); }
     if (data.action === 'assign') return send(res, 200, mutate((current) => { const item = findConversation(current, conversation.id); item.assignedTo = data.operatorId || null; item.updatedAt = helpers.now(); current.audit.push({ id: helpers.id('audit'), tenantId, conversationId: conversation.id, action: 'assign', actor: data.operatorId || 'unassigned', createdAt: helpers.now() }); return item; }));
