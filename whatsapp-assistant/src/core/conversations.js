@@ -5,6 +5,7 @@ import { supersedePendingAssistantReplies } from './reply-queue.js';
 import { canonicalInbound } from './input-gateway.js';
 import { captureCommercialFacts } from './crm.js';
 import { appendAutomationEvent } from './automations.js';
+import { hasExplicitHumanRequest } from './conversation-state.js';
 
 const pending = new Map();
 const running = new Set();
@@ -90,6 +91,20 @@ export function ingestInboundMessage({ tenantId = config.tenantId, channel = 'si
     const item = { id: helpers.id('msg'), tenantId, conversationId: conversation.id, externalId: messageId, direction: 'inbound', channel, channelAccountId: canonical.channelAccountId, type, text: canonical.messageContent.originalText, status: 'received', metadata, securityContext: canonical.securityContext, providerTimestamp: canonical.providerTimestamp, replyReference: canonical.replyReference, traceId: canonical.traceId, schemaVersion: canonical.schemaVersion, createdAt: canonical.receivedAt };
     state.messages.push(item);
     const current = state.conversations.find((entry) => entry.id === conversation.id);
+    const explicitHumanRequest = hasExplicitHumanRequest(item.text);
+    // A pending handoff is a request waiting for an operator, not a permanent
+    // mute. If the customer continues with a normal message and no operator
+    // has taken ownership, return control to the assistant for this turn.
+    if (current.humanState === 'pending' && !explicitHumanRequest) {
+      current.assistantEnabled = true;
+      current.humanState = 'assistant';
+      current.status = 'open';
+      current.handoffState = 'assistant_active';
+      current.handoffResumedAt = item.createdAt;
+      current.handoffResumeReason = 'customer_continued_without_operator';
+      current.audit ||= [];
+      current.audit.push({ id: helpers.id('audit'), tenantId, conversationId: current.id, action: 'assistant_resumed_after_pending_handoff', actor: 'system', createdAt: item.createdAt });
+    }
     if (current.status === 'resolved' || current.status === 'closed') {
       current.status = 'open';
       if (current.humanState !== 'human') { current.assistantEnabled = true; current.humanState = 'assistant'; }

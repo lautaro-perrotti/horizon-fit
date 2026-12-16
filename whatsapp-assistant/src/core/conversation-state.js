@@ -1,6 +1,21 @@
 const CHANNELS = new Set(['whatsapp', 'instagram', 'messenger', 'webchat', 'simulator']);
 const STATUSES = new Set(['open', 'pending', 'human', 'resolved', 'closed']);
 
+const normalizeIntentText = (value = '') => String(value || '').toLocaleLowerCase('es-AR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+// A complaint, insult or isolated claim must stay inside the assistant flow.
+// Only an explicit request for a person creates a human handoff.
+export function hasExplicitHumanRequest(text = '') {
+  const value = normalizeIntentText(text).replace(/[¿¡]/g, '').trim();
+  return [
+    /\b(?:quiero|necesito|podria|puedo)\s+(?:hablar|comunicarme)\s+con\s+(?:una?\s+)?(?:persona|humano|asesor|vendedor|alguien|el equipo)\b/,
+    /\b(?:hablar|comunicarme)\s+con\s+(?:una?\s+)?(?:persona|humano|asesor|vendedor|alguien|el equipo)\b/,
+    /\b(?:pasame|derivame|comun?icame|poneme)\s+con\s+(?:una?\s+)?(?:persona|humano|asesor|vendedor|alguien|el equipo)\b/,
+    /\b(?:quiero|necesito)\s+(?:una?\s+)?(?:persona|humano|asesor|vendedor)\b/,
+    /\batencion\s+(?:humana|de una persona)\b/,
+  ].some((pattern) => pattern.test(value));
+}
+
 export function displayChannel(conversation, messages = []) {
   const latest = [...messages].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
   const latestSimulated = [...messages].filter((message) => message.metadata?.simulatedChannel).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
@@ -84,4 +99,4 @@ export function conversationProfile(conversation, { messages = [], contact = nul
   };
 }
 
-export const testing = { displayChannel, normalizeConversationState, applyConversationAction, matchesConversationFilters, conversationProfile };
+export const testing = { displayChannel, normalizeConversationState, applyConversationAction, matchesConversationFilters, conversationProfile, hasExplicitHumanRequest };
